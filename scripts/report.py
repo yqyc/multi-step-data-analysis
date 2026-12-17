@@ -51,7 +51,7 @@ def main():
     L.append("")
     L.append(f"- 状态：**{res.get('status')}**｜α = {res.get('alpha')}｜seed = {(res.get('reproducibility') or {}).get('seed')}")
     L.append("- 流水线：" + " → ".join(
-        f"{st.get('name')}({'complete' if st.get('status') in ('complete', 'stale') else st.get('status')})" for st in stages))
+        f"{st.get('name')}({st.get('status')})" for st in stages[:-1]) + " → report（本报告）")
     L.append("")
 
     # 1 数据与字段
@@ -100,6 +100,14 @@ def main():
                     L.append(f"- 异常值（IQR, k={st.get('k')}, {st.get('action')}）：无")
             elif step == "unit_conversion":
                 L.append(f"- 单位换算：{st.get('done')}")
+            elif step == "coerce_to_numeric":
+                L.append(f"- 非数值转数值产生的新缺失（errors='coerce'）：{st.get('new_na')}")
+            elif step == "drop_missing_rows":
+                L.append(f"- 缺失行删除（{st.get('rule')}）：删 {st.get('n_removed')} 行")
+            elif step == "impute_missing":
+                L.append(f"- 缺失填补（{st.get('method')}）：{st.get('filled')}")
+            elif step == "outlier_iqr" and st.get("n_removed") is not None:
+                pass
         L.append("")
     if not (res.get("cleaning") or {}):
         L.append("- （无清洗记录）")
@@ -136,7 +144,8 @@ def main():
         if e:
             L.append(f"- 效应量：{e.get('name')}={e.get('value')}（{e.get('magnitude', '')}）"
                      + (f"，95% CI {e.get('ci_95')}" if e.get("ci_95") else ""))
-        ci = r.get("ci_95") or (r.get("difference") or {}).get("ci_95")
+        ci = (r.get("ci_95") or (r.get("difference") or {}).get("ci_95")
+              or (r.get("difference") or {}).get("median_diff_ci_95"))
         if ci:
             L.append(f"- 95% CI：{ci}")
         if r.get("difference"):
