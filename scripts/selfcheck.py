@@ -116,8 +116,13 @@ def main():
             if int(x["n"]) != sum(g.get("n", 0) for g in x["groups"]):
                 problems.append(f"{qid}: n 与各组 n 之和不一致")
 
-    if r.get("status") == "success" and any(x.get("error") for x in res):
-        problems.append("status=success 但有 error 结果，应为 partial")
+    if r.get("status") != "success":
+        problems.append(f"result.status={r.get('status')}（闸门只放行 success；partial/failed 请修 plan 重跑）")
+    if any(x.get("error") for x in res):
+        problems.append("存在 error 结果（详见 results[].error）")
+    fg = load(os.path.join(args.out, "figure_index.json"), []) or []
+    if not fg:
+        problems.append("figure_index 为空（统计类问题应有图）")
 
     # 产物
     report = ""
@@ -140,9 +145,11 @@ def main():
             if x.get("error") or x.get("p_value") is None:
                 continue
             needle = str(x.get("p_value"))
+            if x.get("p_value") == 0:
+                continue
             probe = needle[:10]
             if probe not in report:
-                warns.append(f"{x.get('qid')}: report.md 中未找到 p={probe}…（检查回填）")
+                problems.append(f"{x.get('qid')}: report.md 中未找到 p={probe}…（数字回填不一致）")
 
     if problems:
         print(f"FAIL: {len(problems)} 项")
