@@ -13,7 +13,7 @@ import sys
 
 from common import find_dictionary, list_input_files, load_tables, write_json
 
-SENTINELS_NUM = {-999, -9999, -99999, -99, -999.0, -9999.0}
+SENTINELS_NUM = {-999, -9999, -99999, -999.0, -9999.0}
 SENTINELS_STR = {"", "na", "n/a", "null", "none", "nan", "-", "?", "missing", "-999", "-9999"}
 
 
