@@ -266,6 +266,9 @@ def q_describe(q, df):
     out["interpretation"] = "；".join(
         f"{v}: n={d['n']}，均值 {d['mean']}±{d['sd']}，中位 {d['median']}（IQR {d['iqr']}），范围 {d['min']}–{d['max']}"
         for v, d in out["variables"].items()) or "无可描述变量"
+    if not out["variables"]:
+        out["error"] = "describe: 指定/自动的数值列都不存在或全为空"
+        out["status"] = "failed"
     return out
 
 
@@ -332,6 +335,7 @@ def q_group_compare(q, df, alpha):
         a, b = gs
         out["design"] = "two_independent_groups"
         diff = float(np.mean(a) - np.mean(b))
+        ci_is_median = False
         if norm_ok is not False and len(a) >= 3 and len(b) >= 3:
             if var_ok is not False:
                 t, p = ss.ttest_ind(a, b, equal_var=True)
@@ -353,7 +357,8 @@ def q_group_compare(q, df, alpha):
             gval = hedges_g(a, b)
             if dval is not None:
                 se_d = math.sqrt((len(a) + len(b)) / (len(a) * len(b)) + dval ** 2 / (2 * (len(a) + len(b))))
-                d_ci = [r4(dval - 1.96 * se_d), r4(dval + 1.96 * se_d)]
+                tcrit_d = ss.t.ppf(1 - alpha / 2, len(a) + len(b) - 2)
+                d_ci = [r4(dval - tcrit_d * se_d), r4(dval + tcrit_d * se_d)]
             else:
                 d_ci = None
             eff = {"name": "Cohen's d", "value": r4(dval), "ci_95": d_ci, "magnitude": magnitude(dval),
@@ -365,13 +370,19 @@ def q_group_compare(q, df, alpha):
             dfv = None
             t = None
             ci = boot_ci(lambda x, y: float(np.median(x) - np.median(y)), [a, b])
+            ci_is_median = True
             eff = {"name": "rank-biserial r", "value": r4(r_rb), "ci_95": None,
                    "magnitude": magnitude(r_rb), "note": "U 的效应量；正值表示第一组较大",
                    "median_diff_ci_95": ci}
         out.update({"design": "two_independent_groups", "test": test, "statistic": r4(t) if t is not None else r4(u),
                     "df": fmt_df(dfv), "p_value": pval(p)})
-        out["difference"] = {"mean_diff": r4(diff), "median_diff": r4(float(np.median(a) - np.median(b))),
-                             "ci_95": ci, "unit": q.get("unit")}
+        diff_obj = {"mean_diff": r4(diff), "median_diff": r4(float(np.median(a) - np.median(b))),
+                    "unit": q.get("unit")}
+        if ci_is_median:
+            diff_obj["median_diff_ci_95"] = ci
+        else:
+            diff_obj["ci_95"] = ci
+        out["difference"] = diff_obj
         out["effect_size"] = eff
         sig = (p is not None) and (p < alpha)
         out["significant"] = bool(sig)
@@ -388,7 +399,9 @@ def q_group_compare(q, df, alpha):
         g1, g2 = levels
         out["interpretation"] = (
             f"「{outcome}」在 {g1} 均值 {np.mean(a):.4g} 与 {g2} 均值 {np.mean(b):.4g}，"
-            f"差值（{g1}−{g2}）{diff:.4g}，95% CI [{ci[0]}, {ci[1]}]；{test}：统计量 {out['statistic']}"
+            + (f"中位数差（{g1}−{g2}）{np.median(a) - np.median(b):.4g}，95% CI [{ci[0]}, {ci[1]}]；" if ci_is_median
+             else f"差值（{g1}−{g2}）{diff:.4g}，95% CI [{ci[0]}, {ci[1]}]；")
+            + f"{test}：统计量 {out['statistic']}"
             + (f"，df={out['df']}" if out["df"] is not None else "")
             + f"，p={fmt_p(p)}，效应量 {eff['name']}={eff['value']}（{eff.get('magnitude')}）。"
             + ("差异在统计上显著（p<α）；是否具有实际意义需结合效应量与领域阈值判断。" if sig
@@ -607,6 +620,13 @@ def q_categorical(q, df, alpha):
                 "crosstab": ct.to_dict(), "alpha": alpha})
     sig = (p is not None) and (p < alpha)
     out["significant"] = bool(sig)
+    try:
+        if ct.shape == (2, 2):
+            alt_p = pval(ss.fisher_exact(ct.to_numpy())[1]); alt_name = "Fisher 精确检验"
+            out["sensitivity"] = {"alternative_test": alt_name, "alternative_p": alt_p,
+                                  "consistent": bool(alt_p is not None and (alt_p < alpha) == bool(sig))}
+    except Exception:
+        pass
     out["interpretation"] = (f"「{a}」与「{b}」卡方检验 χ²={r4(chi2)}（df={dof}），p={fmt_p(p)}，"
                              f"Cramér's V={r4(v)}，n={n}；" + ("关联显著。" if sig else "关联不显著。")
                              + (" 注意：存在期望频数<5 的格子（比例 %.0f%%），卡方近似可能不稳。" % (100 * (exp < 5).mean())
@@ -657,6 +677,9 @@ def main():
         for c in (q.get("columns") or []):
             if c:
                 cols.add(c)
+        for c in (q.get("vars") or []):
+            if c:
+                cols.add(c)
         for k, v in tables.items():
             if cols <= set(v.columns):
                 return v
@@ -692,62 +715,7 @@ def main():
             pass
         results.append(r)
 
-    # 图形
-    figs = []
-    try:
-        import warnings
-        warnings.filterwarnings("ignore")
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-        import matplotlib.font_manager as fm
-        _avail = {f.name for f in fm.fontManager.ttflist}
-        for _fn in ("Noto Sans CJK SC", "Noto Sans CJK JP", "Source Han Sans CN", "WenQuanYi Zen Hei",
-                    "Microsoft YaHei", "SimHei", "Arial Unicode MS", "Noto Sans SC"):
-            if _fn in _avail:
-                plt.rcParams["font.sans-serif"] = [_fn, "DejaVu Sans"]
-                plt.rcParams["axes.unicode_minus"] = False
-                break
-        fdir = os.path.join(args.out, "figures")
-        os.makedirs(fdir, exist_ok=True)
-        for r in results:
-            if r.get("type") == "group_compare" and r.get("groups") and len(r["groups"]) >= 2:
-                df = get_df(next((q for q in questions if q.get("id") == r.get("qid")), {}))
-                if df is None:
-                    continue
-                d = df[[r["group"], r["outcome"]]].copy()
-                d[r["outcome"]] = pd.to_numeric(d[r["outcome"]], errors="coerce")
-                data = [d.loc[d[r["group"]].astype(str) == g["level"], r["outcome"]].dropna().to_numpy(float)
-                        for g in r["groups"]]
-                data = [x for x in data if len(x)]
-                labels = [g["level"] for g in r["groups"]][:len(data)]
-                fig, ax = plt.subplots(figsize=(5.2, 3.6), dpi=130)
-                ax.boxplot(data, showmeans=True)
-                ax.set_xticks(range(1, len(labels) + 1))
-                ax.set_xticklabels(labels, rotation=15, fontsize=8)
-                ax.set_ylabel(str(r["outcome"]), fontsize=9)
-                ax.set_title(f"{r['qid']}: {r['outcome']} by {r['group']}", fontsize=9)
-                fig.tight_layout()
-                fp = os.path.join(fdir, f"{r['qid']}_box.png")
-                fig.savefig(fp)
-                plt.close(fig)
-                r["figure_spec"] = {"chart": "boxplot", "why": "组间比较看分布与离群点（中位数/IQR）比均值±SD 更稳"}
-                figs.append(fp)
-            if r.get("type") == "correlation":
-                dfq = get_df(next((q for q in questions if q.get("id") == r.get("qid")), {}))
-                if dfq is None or r.get("x") not in dfq.columns or r.get("y") not in dfq.columns:
-                    continue
-                dd = dfq[[r["x"], r["y"]]].apply(pd.to_numeric, errors="coerce").dropna()
-                fig, ax = plt.subplots(figsize=(4.2, 3.4), dpi=130)
-                ax.scatter(dd[r["x"]], dd[r["y"]], s=8, alpha=0.6)
-                ax.set_xlabel(str(r["x"]), fontsize=9); ax.set_ylabel(str(r["y"]), fontsize=9)
-                ax.set_title(f"{r['qid']}: {r['x']} vs {r['y']}", fontsize=9)
-                fig.tight_layout()
-                fp = os.path.join(fdir, f"{r['qid']}_scatter.png"); fig.savefig(fp); plt.close(fig)
-                r["figure_spec"] = {"chart": "scatter", "why": "两数值变量相关用散点直观看关系形态与离群点"}
-                figs.append(fp)
-    except Exception as e:  # noqa
-        print(f"WARN: 图形生成跳过: {e}", file=sys.stderr)
+    figs = []  # 04: 图形由 viz.py 生成；analyze 不写图
 
     # 汇总
     assumptions = []
@@ -825,8 +793,7 @@ def main():
     write_json(os.path.join(args.out, "result.json"), result)
     write_json(os.path.join(args.out, "stats.json"), {"results": results, "meta": {
         "case_id": case_id, "alpha": alpha, "seed": SEED, "n_questions": len(questions)}})
-    write_report(result, os.path.join(args.out, "report.md"))
-    print(f"OK: {len(results)} 个问题 -> result.json / stats.json / report.md | status={status} | 图 {len(figs)} | limits {len(limits)}")
+    print(f"OK: {len(results)} 个问题 -> result.json / stats.json | status={status} | limits {len(limits)}")
     if failed or limited:
         print("  limits:", limits)
 
@@ -848,59 +815,23 @@ def _changes_from_clean(log):
             step = s.get("step")
             if step == "drop_duplicates" and s.get("n_removed"):
                 ch.append({"table": k, "step": step, "n_removed": s["n_removed"]})
+            elif step == "duplicates_kept" and s.get("n_found"):
+                ch.append({"table": k, "step": step, "n_found": s["n_found"], "note": s.get("note")})
             elif step == "missing_to_NA" and s.get("total"):
                 ch.append({"table": k, "step": step, "n": s["total"]})
+            elif step == "coerce_to_numeric" and s.get("new_na"):
+                ch.append({"table": k, "step": step, "new_na": s["new_na"]})
+            elif step == "drop_missing_rows" and s.get("n_removed"):
+                ch.append({"table": k, "step": step, "n_removed": s["n_removed"]})
+            elif step == "impute_missing" and s.get("filled"):
+                ch.append({"table": k, "step": step, "method": s.get("method"),
+                           "n_filled": {c: v.get("n_filled") for c, v in s["filled"].items()}})
             elif step == "unit_conversion" and s.get("done"):
                 ch.append({"table": k, "step": step, "converted": s["done"]})
+            elif step == "outlier_iqr" and s.get("n_removed"):
+                ch.append({"table": k, "step": step, "n_removed": s["n_removed"],
+                           "action": s.get("action")})
     return ch
-
-
-def write_report(result, path):
-    L = [f"# 统计分析报告（{result['case_id']}）", "",
-         f"- 状态：**{result['status']}**｜α = {result['alpha']}｜seed = {result['reproducibility']['seed']}", ""]
-    L += ["## 清洗与数据处理", ""]
-    for k, t in (result.get("cleaning") or {}).items():
-        L.append(f"### {k}（{t.get('n_before')} → {t.get('n_after')} 行）")
-        for s in t.get("steps", []):
-            if s.get("step") == "missing_to_NA":
-                L.append(f"- 缺失码→NA：{s.get('total')} 处 {('· ' + ', '.join(f'{a}:{b}' for a, b in (s.get('per_col') or {}).items())) if s.get('per_col') else ''}")
-            elif s.get("step") == "drop_duplicates":
-                L.append(f"- 删除重复行：{s.get('n_removed')}")
-            elif s.get("step") == "outlier_iqr":
-                fl = s.get("flagged") or {}
-                L.append(f"- 异常值（IQR, k={s.get('k')}, action={s.get('action')}）：" + (", ".join(f"{a}:{b['n']}" for a, b in fl.items()) if fl else "无"))
-            elif s.get("step") == "unit_conversion":
-                L.append(f"- 单位换算：{s.get('done')}")
-        L.append("")
-    L += ["## 各问题结果", ""]
-    for r in result.get("results", []):
-        L.append(f"### {r.get('qid')}｜{r.get('type')}（{r.get('question') or '—'}）")
-        if r.get("error"):
-            L.append(f"- ⚠ 错误/限制：{r['error']}")
-        for k in ("test", "statistic", "df", "p_value"):
-            if r.get(k) is not None:
-                L.append(f"- {k}: {r.get(k)}")
-        if r.get("effect_size"):
-            e = r["effect_size"]
-            L.append(f"- 效应量：{e.get('name')}={e.get('value')}（{e.get('magnitude','')}）{('CI ' + str(e.get('ci_95'))) if e.get('ci_95') else ''}")
-        if r.get("confidence_intervals") or r.get("ci_95"):
-            L.append(f"- 95% CI：{r.get('ci_95')}")
-        if r.get("significant") is not None:
-            L.append(f"- 显著（α={r.get('alpha')}）：{r.get('significant')}")
-        if r.get("posthoc"):
-            L.append("- 两两比较（Holm）：" + "；".join(
-                f"{p['pair']} p_adj={p.get('p_holm')}{'*' if p.get('significant_holm') else ''}" for p in r["posthoc"]))
-        if r.get("interpretation"):
-            L.append(f"\n> {r['interpretation']}\n")
-        L.append("")
-    if result.get("limitations"):
-        L += ["## 限制与不确定", ""] + [f"- {x}" for x in result["limitations"]] + [""]
-    L += ["## 复现信息", "", f"- python {result['reproducibility']['python']}, pandas {result['reproducibility']['pandas']}, "
-          f"numpy {result['reproducibility']['numpy']}, scipy {result['reproducibility']['scipy']}, seed {result['reproducibility']['seed']}"]
-    for k, v in (result["reproducibility"].get("input_sha256") or {}).items():
-        L.append(f"- sha256 {k}: `{v[:16]}…`")
-    L.append("")
-    open(path, "w", encoding="utf-8").write("\n".join(L))
 
 
 if __name__ == "__main__":
