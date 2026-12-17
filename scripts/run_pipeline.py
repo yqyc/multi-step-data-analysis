@@ -82,6 +82,25 @@ def versions():
     return v
 
 
+def scripts_hash():
+    d = {}
+    for fn in sorted(os.listdir(HERE)):
+        if fn.endswith(".py"):
+            d[fn] = sha256(os.path.join(HERE, fn))
+    return d
+
+
+def input_snapshot(inp):
+    out = []
+    for f in input_files(inp):
+        p = os.path.join(inp, f["rel"])
+        try:
+            out.append({"rel": f["rel"], "sha256": f["sha256"], "bytes": os.path.getsize(p)})
+        except Exception:
+            out.append({"rel": f["rel"], "sha256": f["sha256"], "bytes": None})
+    return out
+
+
 def input_files(inp):
     out = []
     for root, _, files in os.walk(inp):
@@ -145,16 +164,24 @@ def stage_align(ctx):
             if not m:
                 continue
             col, rest = m.group(1), m.group(2)
+            out.setdefault("dict_columns", set()).add(col)
             mu = re.search(r"(?:单位|unit)\s*[:：]?\s*([^\s,，;；)）]{1,12})", rest, re.I)
             if mu:
                 for k2 in out["tables"]:
                     if col in (out["tables"][k2].get("canonical_names") or []):
                         out["tables"][k2]["units"][col] = mu.group(1).strip("。.")
+    doc_cols = out.pop("dict_columns", set()) or set()
+    for k, t in out["tables"].items():
+        names = t.get("canonical_names") or []
+        t["dict_documented"] = [c for c in names if c in doc_cols]
+        t["dict_undocumented"] = [c for c in names if c not in doc_cols]
     fp = os.path.join(ctx["work"], "field_alignment.json")
     save(fp, out)
     n_ren = sum(len(v.get("renamed") or []) for v in out["tables"].values())
     n_unit = sum(len(v.get("units") or {}) for v in out["tables"].values())
-    return True, f"字段 {sum(len(v['canonical_names']) for v in out['tables'].values())} 个；改名 {n_ren}；单位 {n_unit}", [fp], 0.0
+    n_doc = sum(len(v.get("dict_documented") or []) for v in out["tables"].values())
+    n_undoc = sum(len(v.get("dict_undocumented") or []) for v in out["tables"].values())
+    return True, f"字段 {sum(len(v['canonical_names']) for v in out['tables'].values())} 个；改名 {n_ren}；单位 {n_unit}；字典覆盖 {n_doc}/未说明 {n_undoc}", [fp], 0.0
 
 
 def stage_clean(ctx):
@@ -328,7 +355,8 @@ def main():
         script = {"import": "profile.py", "align": "(in-process)", "clean": "clean.py",
                   "analyze": "analyze.py", "visualize": "viz.py", "report": "report.py"}[name]
         mrec = {"stage": name, "script": script, "outputs": outs, "seed": 20261215, "versions": versions(),
-                "input_files": cur_inp, "plan_sha256": plan_sha, "finished": now()}
+                "input_files": cur_inp, "plan_sha256": plan_sha, "finished": now(),
+                "scripts_sha256": scripts_hash()}
         if name == "import":
             mrec["params"] = {"input": args.input}
         elif name == "clean":
@@ -336,6 +364,7 @@ def main():
         manifest["stages"][name] = mrec
         state["updated"] = now()
         ledger(args.work, {"stage": name, "action": "run", "status": rec["status"], "reason": rec["reason"]})
+        manifest["input_snapshot"] = input_snapshot(args.input)
         save(state_p, state)
         save(man_p, manifest)
         print(f"[{'ok' if ok else 'FAIL'}] {name}: {reason} ({dur}s)")
