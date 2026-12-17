@@ -272,11 +272,12 @@ def main():
 
     state_p = os.path.join(args.work, "pipeline_state.json")
     man_p = os.path.join(args.work, "run_manifest.json")
-    state = load(state_p) if args.resume else None
+    use_existing = bool(args.resume or args.only)
+    state = load(state_p) if use_existing else None
     if not isinstance(state, dict) or not state.get("stages"):
         state = {"case_id": (load(args.case, {}) or {}).get("case_id") or (load(args.case, {}) or {}).get("id") or "unknown",
                  "plan": args.plan, "started": now(), "stages": {}}
-    manifest = load(man_p) if args.resume else None
+    manifest = load(man_p) if use_existing else None
     if not isinstance(manifest, dict):
         manifest = {"stages": {}}
 
