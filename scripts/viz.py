@@ -34,6 +34,9 @@ def get_df(q, tables):
     for c in (q.get("columns") or []):
         if c:
             cols.add(c)
+    for c in (q.get("vars") or []):
+        if c:
+            cols.add(c)
     for k, v in tables.items():
         if cols <= set(v.columns):
             return v
