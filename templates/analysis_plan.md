@@ -55,6 +55,7 @@
  "unit_conversions": {"weight": {"from": "mg/L", "to": "ug/mL", "factor": 1000}}}
 ```
 - `outlier.action`: `flag`（只标，默认）/ `remove`（显式删除）/ `none`。
+- `missing_action`: `keep`（默认：保留 NaN，分析时成对剔除）/ `drop_rows`（删任一字段缺失的行）/ `impute_median` / `impute_mean`（数值列填补，可选 `impute_columns`）；无论哪种都会记进 cleaning 日志。
 - 默认**不填补**缺失值；若案例要求填补或删行，必须在 plan 里写明并在 `limits` 说明。
 
 ## 完整示例（Iris）
