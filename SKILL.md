@@ -39,7 +39,7 @@ description: "多步骤数据分析编排 Skill：六段流水线 import→align
 2. 输入文件或 plan 的 sha256 变了 → `--resume` 会把受影响段标 `stale` 并重跑（`input_changed` / `plan_changed`）。
 3. 统计规范：Shapiro-Wilk + Levene 先验 → 两组选 Student t / Welch t / Mann-Whitney，多组选 ANOVA / Welch ANOVA / Kruskal → 效应量 + 95% CI → 事后 Holm → 敏感性（换相反家族检验）。
 4. 报告里的数字只来自 `result.json`（`report_numbers.json` 是回填账本）；不手写数字。
-5. 不静默改数据：缺失码→NA、去重、异常值（IQR 默认只标记）、单位换算都进 `cleaning` 日志；列数≤3 或重复占比>30% 的表**只报告不删**（疑似真实重复观测，要删写 `dedupe_subset`）。
+5. 不静默改数据：缺失码→NA、去重、异常值（IQR 默认只标记）、单位换算都进 `cleaning` 日志；列数≤3 或重复占比>30% 的表**只报告不删**（疑似真实重复观测，要删写 `dedupe_subset`）。缺失处理动作（`cleaning.missing_action`：`keep`/`drop_rows`/`impute_median`/`impute_mean`）默认 `keep`，要删/填补必须在 plan 里显式声明并记数。
 6. 没做/做不到 → 写 `limits`（`status=partial`），不编造；没有的字段补 `null` 并在 `limits` 说明。
 
 ## Common Rationalizations（别这么想）
