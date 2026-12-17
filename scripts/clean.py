@@ -22,7 +22,7 @@ import sys
 from common import load_tables, list_input_files, read_json, write_json
 
 DEFAULT_MISSING_STR = ["", "NA", "N/A", "na", "null", "NULL", "None", "NaN", "-", "?", "missing"]
-DEFAULT_MISSING_NUM = [-999, -9999, -99999]
+DEFAULT_MISSING_NUM = [-999, -9999, -99999]  # 与 profile.SENTINELS_NUM 对齐
 
 
 def safe_name(key):
@@ -46,6 +46,8 @@ def main():
     drop_dup = cl.get("drop_duplicates", True)
     dedupe_subset = cl.get("dedupe_subset") or None
     outlier = cl.get("outlier") or {"method": "iqr", "k": 1.5, "action": "flag"}
+    miss_action = (cl.get("missing_action") or "keep").lower()  # keep / drop_rows / impute_median / impute_mean
+    impute_cols = cl.get("impute_columns") or None
     unit_conv = cl.get("unit_conversions") or {}
 
     import pandas as pd
@@ -91,9 +93,35 @@ def main():
                     per_col[str(c)] = n
                     n_missing_total += n
             tlog["steps"].append({"step": "missing_to_NA", "total": int(n_missing_total), "per_col": per_col})
-            for c in d.columns:
+            coerced = {}
+            for c in list(d.columns):
                 if pd.api.types.is_numeric_dtype(d[c]):
+                    bn = int(d[c].isna().sum())
                     d[c] = pd.to_numeric(d[c], errors="coerce")
+                    an = int(d[c].isna().sum())
+                    if an > bn:
+                        coerced[str(c)] = an - bn
+            if coerced:
+                tlog["steps"].append({"step": "coerce_to_numeric", "new_na": coerced})
+
+            # 2b) 缺失值处理动作（显式声明才做；默认 keep）
+            if miss_action == "drop_rows":
+                before_m = len(d)
+                d = d.dropna()
+                tlog["steps"].append({"step": "drop_missing_rows", "n_removed": int(before_m - len(d)),
+                                      "rule": "删掉任一字段缺失的行（plan.cleaning.missing_action=drop_rows）"})
+            elif miss_action in ("impute_median", "impute_mean"):
+                filled = {}
+                cols = impute_cols or [c for c in d.columns if pd.api.types.is_numeric_dtype(d[c])]
+                for c in cols:
+                    if c in d.columns and pd.api.types.is_numeric_dtype(d[c]):
+                        n_fill = int(d[c].isna().sum())
+                        if n_fill:
+                            val = d[c].median() if miss_action == "impute_median" else d[c].mean()
+                            d[c] = d[c].fillna(val)
+                            filled[str(c)] = {"n_filled": n_fill, "value": round(float(val), 6)}
+                if filled:
+                    tlog["steps"].append({"step": "impute_missing", "method": miss_action, "filled": filled})
 
             # 2) 单位换算（plan 显式给系数）
             conv_log = {}
@@ -142,8 +170,12 @@ def main():
                     if n:
                         flagged[str(c)] = {"n": n, "lower": round(float(lo), 4), "upper": round(float(hi), 4)}
                         if act == "remove":
+                            flagged[str(c)]["n_removed"] = int(mask.sum())
                             d = d.loc[~mask]
-                tlog["steps"].append({"step": "outlier_iqr", "action": act, "k": k, "flagged": flagged})
+                ostep = {"step": "outlier_iqr", "action": act, "k": k, "flagged": flagged}
+                if act == "remove":
+                    ostep["n_removed"] = int(sum(v.get("n_removed", 0) for v in flagged.values()))
+                tlog["steps"].append(ostep)
             tlog["n_after"] = int(len(d))
             tlog["missing_after"] = int(d.isna().sum().sum())
 
