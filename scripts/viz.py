@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""viz.py — 第 4 段：可视化与图表选型（零模型请求）。
+
+按问题类型出图（箱线图/散点/直方图/分类条形/配对箱线），并把"图型 + 理由"写回：
+- out/figures/*.png
+- out/figure_index.json  [{qid, chart, file, why}]
+- 更新 out/result.json 的 figures / figure_spec
+
+用法：python3 scripts/viz.py --plan /app/work/analysis_plan.json --work /app/work --out /app/output
+"""
+import argparse
+import json
+import os
+import sys
+
+
+def load(p, d=None):
+    try:
+        return json.load(open(p, encoding="utf-8"))
+    except Exception:
+        return d
+
+
+def get_df(q, tables):
+    t = q.get("table")
+    if t and t in tables:
+        return tables[t]
+    if len(tables) == 1:
+        return next(iter(tables.values()))
+    cols = set()
+    for c in ("outcome", "group", "x", "y", "a", "b"):
+        if q.get(c):
+            cols.add(q[c])
+    for c in (q.get("columns") or []):
+        if c:
+            cols.add(c)
+    for k, v in tables.items():
+        if cols <= set(v.columns):
+            return v
+    return next(iter(tables.values())) if tables else None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--plan", required=True)
+    ap.add_argument("--work", default="/app/work")
+    ap.add_argument("--out", default="/app/output")
+    args = ap.parse_args()
+
+    from common import read_json
+
+    plan = read_json(args.plan, {}) or {}
+    clean_log = read_json(os.path.join(args.work, "clean_log.json"), {}) or {}
+    res = read_json(os.path.join(args.out, "result.json"), {}) or {}
+    tables = {}
+    for key, path in (clean_log.get("clean_files") or {}).items():
+        try:
+            import pandas as pd
+            tables[key] = pd.read_csv(path)
+        except Exception as e:  # noqa
+            print(f"WARN: 读不到清洗表 {path}: {e}", file=sys.stderr)
+
+    import warnings
+    warnings.filterwarnings("ignore")
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import matplotlib.font_manager as fm
+    import numpy as np
+    import pandas as pd
+
+    _avail = {f.name for f in fm.fontManager.ttflist}
+    for _fn in ("Noto Sans CJK SC", "Noto Sans CJK JP", "Source Han Sans CN", "WenQuanYi Zen Hei",
+                "Microsoft YaHei", "SimHei", "Arial Unicode MS", "Noto Sans SC"):
+        if _fn in _avail:
+            plt.rcParams["font.sans-serif"] = [_fn, "DejaVu Sans"]
+            plt.rcParams["axes.unicode_minus"] = False
+            break
+
+    fdir = os.path.join(args.out, "figures")
+    os.makedirs(fdir, exist_ok=True)
+    index = []
+
+    by_qid = {q.get("id"): q for q in (plan.get("questions") or [])}
+    for r in res.get("results", []):
+        qid = r.get("qid")
+        q = by_qid.get(qid, {})
+        t = r.get("type")
+        if r.get("error"):
+            continue
+        try:
+            if t == "group_compare" and r.get("groups"):
+                df = get_df(q, tables)
+                if df is None:
+                    continue
+                d = df[[r["group"], r["outcome"]]].copy()
+                d[r["outcome"]] = pd.to_numeric(d[r["outcome"]], errors="coerce")
+                levels = [g["level"] for g in r["groups"]]
+                data = [d.loc[d[r["group"]].astype(str) == lv, r["outcome"]].dropna().to_numpy(float) for lv in levels]
+                fig, ax = plt.subplots(figsize=(5.2, 3.6), dpi=130)
+                ax.boxplot(data, showmeans=True)
+                ax.set_xticks(range(1, len(levels) + 1))
+                ax.set_xticklabels(levels, rotation=15, fontsize=8)
+                ax.set_ylabel(str(r["outcome"]), fontsize=9)
+                ax.set_title(f"{qid}: {r['outcome']} by {r['group']}", fontsize=9)
+                fig.tight_layout()
+                fp = os.path.join(fdir, f"{qid}_box.png")
+                fig.savefig(fp)
+                plt.close(fig)
+                why = "组间比较：箱线图看分布/中位数/IQR/离群点，比均值±SD 更稳"
+                index.append({"qid": qid, "chart": "boxplot", "file": fp, "why": why, "x": r["group"], "y": r["outcome"]})
+                r["figure_spec"] = {"chart": "boxplot", "why": why}
+
+            elif t == "correlation":
+                df = get_df(q, tables)
+                if df is None or r.get("x") not in df.columns or r.get("y") not in df.columns:
+                    continue
+                dd = df[[r["x"], r["y"]]].apply(pd.to_numeric, errors="coerce").dropna()
+                fig, ax = plt.subplots(figsize=(4.2, 3.4), dpi=130)
+                ax.scatter(dd[r["x"]], dd[r["y"]], s=8, alpha=0.6)
+                ax.set_xlabel(str(r["x"]), fontsize=9)
+                ax.set_ylabel(str(r["y"]), fontsize=9)
+                ax.set_title(f"{qid}: {r['x']} vs {r['y']}", fontsize=9)
+                fig.tight_layout()
+                fp = os.path.join(fdir, f"{qid}_scatter.png")
+                fig.savefig(fp)
+                plt.close(fig)
+                why = "两数值变量：散点看关系形态、离群点与线性/单调趋势"
+                index.append({"qid": qid, "chart": "scatter", "file": fp, "why": why, "x": r["x"], "y": r["y"]})
+                r["figure_spec"] = {"chart": "scatter", "why": why}
+
+            elif t == "describe":
+                df = get_df(q, tables)
+                if df is None:
+                    continue
+                vars = q.get("vars") or [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
+                vars = [v for v in vars if v in df.columns][:6]
+                if not vars:
+                    continue
+                n = len(vars)
+                ncol = min(3, n)
+                nrow = int(np.ceil(n / ncol))
+                fig, axes = plt.subplots(nrow, ncol, figsize=(3.0 * ncol, 2.4 * nrow), dpi=120, squeeze=False)
+                for i, v in enumerate(vars):
+                    ax = axes[i // ncol][i % ncol]
+                    s = pd.to_numeric(df[v], errors="coerce").dropna()
+                    ax.hist(s, bins=min(20, max(5, int(len(s) ** 0.5))), color="#4C78A8", alpha=0.85)
+                    ax.set_title(str(v), fontsize=8)
+                    ax.tick_params(labelsize=6)
+                fig.tight_layout()
+                fp = os.path.join(fdir, f"{qid}_hist.png")
+                fig.savefig(fp)
+                plt.close(fig)
+                why = "描述性分布：直方图看形态/偏态/多峰（配合 describe 的 n/均值/SD/中位/IQR）"
+                index.append({"qid": qid, "chart": "histogram", "file": fp, "why": why, "vars": vars})
+                r["figure_spec"] = {"chart": "histogram", "why": why}
+
+            elif t == "categorical_assoc":
+                df = get_df(q, tables)
+                if df is None:
+                    continue
+                ct = pd.crosstab(df[r["a"]].astype(str), df[r["b"]].astype(str))
+                fig, ax = plt.subplots(figsize=(4.6, 3.2), dpi=130)
+                ct.plot(kind="bar", stacked=False, ax=ax, width=0.7)
+                ax.set_xlabel(str(r["a"]), fontsize=8)
+                ax.set_ylabel("count", fontsize=8)
+                ax.set_title(f"{qid}: {r['a']} × {r['b']}", fontsize=9)
+                ax.tick_params(labelsize=7)
+                fig.tight_layout()
+                fp = os.path.join(fdir, f"{qid}_bar.png")
+                fig.savefig(fp)
+                plt.close(fig)
+                why = "分类×分类：分簇条形看各格频数（与卡方期望频数一起读）"
+                index.append({"qid": qid, "chart": "bar", "file": fp, "why": why})
+                r["figure_spec"] = {"chart": "bar", "why": why}
+
+            elif t == "paired_compare":
+                df = get_df(q, tables)
+                if df is None:
+                    continue
+                c1, c2 = (r.get("columns") or [None, None])[:2]
+                if not c1 or c1 not in df.columns or c2 not in df.columns:
+                    continue
+                dd = df[[c1, c2]].apply(pd.to_numeric, errors="coerce").dropna()
+                fig, ax = plt.subplots(figsize=(4.0, 3.2), dpi=130)
+                ax.boxplot([dd[c1], dd[c2]], showmeans=True)
+                ax.set_xticks([1, 2])
+                ax.set_xticklabels([str(c1), str(c2)], fontsize=8)
+                ax.set_title(f"{qid}: paired {c1} vs {c2}", fontsize=9)
+                fig.tight_layout()
+                fp = os.path.join(fdir, f"{qid}_pairbox.png")
+                fig.savefig(fp)
+                plt.close(fig)
+                why = "配对两列：并列箱线看整体位移（配对差值分布见 paired_compare 结果）"
+                index.append({"qid": qid, "chart": "paired_box", "file": fp, "why": why})
+                r["figure_spec"] = {"chart": "paired_box", "why": why}
+        except Exception as e:  # noqa
+            import traceback
+            traceback.print_exc()
+            r.setdefault("notes", []).append(f"绘图失败: {type(e).__name__}: {e}"[:200])
+
+    res["figures"] = [it["file"] for it in index]
+    res["figure_index"] = index
+    json.dump(res, open(os.path.join(args.out, "result.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1, default=str)
+    json.dump(index, open(os.path.join(args.out, "figure_index.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1, default=str)
+    print(f"OK: 图 {len(index)} 张 -> figures/ | 索引 figure_index.json")
+
+
+if __name__ == "__main__":
+    main()
