@@ -1,69 +1,73 @@
-# result.json 结构（04 v2：analyze.py 产出，viz.py/report.py 追加，run_pipeline.py finalize 刷新契约映射）
+# result.json 结构（示例为合成玩具数据，字段说明 v3.0）
 
 ```jsonc
 {
-  "case_id": "案例 id（与 /input/case.json 一致）",
+  "case_id": "示例 id（与 /input/case.json 一致）",
   "status": "success | partial | failed",     // 有失败/受限问题即 partial
   "alpha": 0.05,
   "results": [                                 // 每个问题一条
     {
       "qid": "Q1", "type": "group_compare", "question": "…",
-      "n": 150, "design": "k_independent_groups",
-      "groups": [{"level": "setosa", "n": 50, "mean": 5.01, "sd": 0.35, "median": 5.0, …}],
-      "assumptions": {"normality": [{"level": "...", "test": "Shapiro-Wilk", "p_value": 0.03, "normal": false}],
-                      "variance": {"test": "Levene(center=median)", "p_value": 0.42, "equal_var": true}},
-      "test": "Kruskal-Wallis 检验（非参数）",
-      "statistic": 305.6, "df": [2], "p_value": 1e-40,
-      "effect_size": {"name": "epsilon²", "value": 0.97, "magnitude": "大"},
-      "difference": {"mean_diff": 2.1, "ci_95": [1.9, 2.3], "unit": "cm"},
-      "posthoc": [{"pair": "setosa vs versicolor", "p_raw": 1e-12, "p_holm": 1e-12, "significant_holm": true}],
-      "significant": true,
+      "n": 24, "design": "independent_two_groups",
+      "groups": [{"level": "ctrl", "n": 11, "mean": 12.3, "sd": 3.1, "median": 12.0}],
+      "assumptions": {"normality": [{"level": "ctrl", "test": "Shapiro-Wilk", "p_value": 0.42, "normal": true}],
+                      "variance": {"test": "Levene(center=median)", "p_value": 0.37, "equal_var": true}},
+      "test": "Student t 检验（独立、方差齐）",
+      "statistic": 0.93, "df": [21], "p_value": 0.3655,
+      "effect_size": {"name": "Cohen's d", "value": -0.3772, "ci_95": [-1.2314, 0.4769], "magnitude": "小"},
+      "difference": {"mean_diff": -2.1, "ci_95": [-6.8, 2.6]},
+      "posthoc": [],
+      "significant": false,
       "interpretation": "中文解读（统计量/df/p/效应量/CI 都在句子里）"
+    },
+    {
+      "qid": "Q3", "type": "regression", "design": "linear_regression",
+      "n": 24, "r2": 0.8784, "adj_r2": 0.8726, "statistic": 159.0, "df": [1, 22], "p_value": 4.5e-11,
+      "coefficients": [{"term": "Intercept", "b": 2.1, "se": 0.6, "t": 3.5, "p_value": 0.002, "ci_95": [0.8, 3.4]},
+                       {"term": "x_value", "b": 2.0, "se": 0.16, "t": 12.6, "p_value": 4.5e-11, "ci_95": [1.67, 2.33], "std_beta": 0.94}],
+      "assumptions": {"normality_residuals": {"test": "Shapiro-Wilk", "p_value": 0.41, "normal": true}},
+      "sensitivity": {"alternative_test": "仅显著预测变量重拟合 OLS", "kept": ["x_value"], "r2": 0.878, "consistent": true},
+      "effect_size": {"name": "R²", "value": 0.8784, "magnitude": "大"},
+      "interpretation": "…"
     }
   ],
-  "assumptions": [{"qid": "Q1", "assumptions": {…}}],
-  "effect_sizes": [{"qid": "Q1", "name": "…", "value": 0.97, "magnitude": "大"}],
-  "confidence_intervals": [{"qid": "Q1", "ci_95": [1.9, 2.3]}],
+  "assumptions": [{"qid": "Q1", "assumptions": {}}],
+  "effect_sizes": [{"qid": "Q1", "name": "…", "value": 0.38, "magnitude": "小"}],
+  "confidence_intervals": [{"qid": "Q1", "ci_95": [-1.23, 0.48]}],
   "interpretation": [{"qid": "Q1", "text": "…"}],
   "pipeline": {"status": "success",
-               "stages": [{"name": "import", "status": "complete", "summary": "1 张表 / 150 行", "duration_s": 3.3}, "…"]},
-  "figures": ["/app/output/figures/Q1_box.png"],
-  "figure_index": [{"qid": "Q1", "chart": "boxplot", "file": "…", "why": "组间比较看分布/离群"}],
-  "cleaning": {"iris.csv": {"n_before": 150, "n_after": 150, "steps": [
-      {"step": "missing_to_NA", "total": 0, "per_col": {}},
-      {"step": "duplicates_kept", "n_found": 3, "n_removed": 0, "note": "默认只记录不删…"},
-      {"step": "outlier_iqr", "action": "flag", "k": 1.5, "flagged": {"sepal_width": {"n": 4, ...}}}]}},
-  "reproducibility": {"python": "3.13", "pandas": "…", "numpy": "…", "scipy": "…", "seed": 20261215,
-                      "input_sha256": {"iris.csv": "…"}, "plan_sha256": "…"},
-  "artifacts": ["contract_map.json", "figure_index.json", "report.md", "result.json", "…（out/ 下全部交付文件，finalize 刷新）"],
-  "figures": ["…png"],
-  "limitations": ["…"], "uncertainty": [], "changes": [{"table": "iris.csv", "step": "duplicates_kept", "n_found": 3, "note": "…"}],
-  "limits": ["…"]                            // 与 limitations 同源；契约字段占位也记这里
+               "stages": [{"name": "import", "status": "complete", "summary": "1 张表 / 24 行", "duration_s": 1.4}]},
+  "figures": ["/app/output/figures/Q1_group_compare.png"],
+  "figure_index": [{"qid": "Q1", "chart": "boxplot", "file": "…", "why": "组间比较看分布与离群值"}],
+  "cleaning": {"toy.csv": {"n_before": 24, "n_after": 24, "steps": [
+      {"step": "missing_to_NA", "total": 1, "per_col": {"y_value": 1}},
+      {"step": "duplicates_kept", "n_found": 0, "n_removed": 0},
+      {"step": "outlier_iqr", "action": "flag", "k": 1.5, "flagged": {}}]}},
+  "reproducibility": {"python": "3.x", "pandas": "…", "numpy": "…", "scipy": "…", "seed": 20261215,
+                      "input_sha256": {"toy.csv": "…"}, "plan_sha256": "…"},
+  "artifacts": ["contract_map.json", "figure_index.json", "report.md", "result.json", "…（out/ 下交付文件）"],
+  "limitations": ["…"], "uncertainty": [], "changes": [],
+  "limits": ["…"],                            // 与 limitations 同源
+  "output_contract_fulfilled": {"字段": {"required": true, "filled": true, "source": "…"}},
+  "run_summary": {"status": "success", "selfcheck_passed": true, "elapsed_s": 20.1, "entry": "run_all.py",
+                  "steps": [{"name": "profile", "rc": 0, "seconds": 3.9}], "warnings": []}
 }
 ```
 
-**`output_contract` 兼容**：`case.json` 的 `output_contract` 支持 `list[str]` / `dict` / `list[dict]`
-（取 `name|key|field`）；`analyze.py` 先把每个字段写进 `result.json`（映射得到真实产物，否则 `null` + `limits`），
-`finalize` 在全部段完成后重算一遍（此时报告/图/质量检查都已生成，别名也能落到真实产物），不会崩。
-演示里 `cleaning` 若是混合类型文本列会多出 `coerce_to_numeric` 步骤与 `missing_to_NA`（哨兵码）第二条记录。
+## 契约映射
+`output_contract` 支持 `list[str]` / `dict` / `list[dict]`（取 `name|key|field`）。`finalize` 把每个字段映射到真实产物并写 `out/contract_map.json`；确实没有对应产物才置 `null` 并在 `limits` 写明。`results[].type` 可为 `group_compare` / `paired_compare` / `correlation` / `categorical_assoc` / `describe` / `regression` / `sql_query`。
 
-## v2 追加字段（finalize / contract_map.py）
-
+## 关键附加字段
 | 字段 | 含义 |
 |---|---|
 | `cleaned_data` / `cleaned_tables` | `out/clean/*.csv` 路径列表 / 每表清洗前后行数与步骤 |
-| `results[].type` | 可为 `group_compare` / `paired_compare` / `correlation` / `categorical_assoc` / `describe` / `regression` / `sql_query` |
-| `results[]`（regression） | `y,xs,coefficients[{term,b,se,t,p_value,ci_95,std_beta,significant}],r2,adj_r2,df_model,df_resid,statistic(F),p_value,r2,rmse,mae,assumptions{normality_residuals,multicollinearity_vif,durbin_watson},sensitivity,interpretation` |
+| `results[]`（regression） | `y,xs,coefficients[{term,b,se,t,p_value,ci_95,std_beta,significant}],r2,adj_r2,df_model,df_resid,statistic(F),p_value,rmse,mae,assumptions{normality_residuals,multicollinearity_vif,durbin_watson},sensitivity,interpretation` |
 | `results[]`（sql_query） | `sql,database,columns,n_rows,rows`（前 100 行预览）,`truncated,file`（完整 CSV）,`interpretation` |
 | `query_results` | 全部 `sql_query` 结果列表（同 `out/query_results.json`，CSV 在 `out/query_results/<QID>.csv`） |
-| `report_path` / `statistics_path` | `out/report.md`、`out/stats.json` 绝对路径 |
-| `code_files` | 复制到 `out/code/*.py` 的分析脚本（交付的"代码"证据） |
-| `evidence_files` | 复制到 `out/evidence/` 的证据三件套 + clean_log/profile/field_map/field_alignment |
-| `quality_checks` | `selfcheck.py` 写出的 `{passed, failures, warnings, file, checked_at}`（同时写 `out/quality_checks.json`） |
-| `input_snapshot` | 输入数据文件 `{rel, sha256, bytes}` |
-| `timing` | 六段 `stage_duration_s` 与 `total_stage_elapsed_s` |
-| `output_contract_fulfilled` | `{字段: {required, filled, source}}`，记录每个 `output_contract` 字段映射到哪个产物；未映射 → `null` + `limits` |
-| `out/contract_map.json` | 同上映射表（单独文件，便于评审） |
-| `out/manifest.json` | 本次交付产物清单 + 契约字段列表 |
-
-`output_contract` 字段名按关键词解析（清洗/结果/回归/查询/图/报告/代码/质量/限制/字段字典/流水线/复现/输入快照/耗时/产物/变更/解读/描述统计/假设/效应量/CI 等）；映射表在 `scripts/contract_map.py::resolve`。
+| `report_path` / `statistics_path` | `out/report.md`、`out/stats.json` 路径 |
+| `code_files` / `evidence_files` | `out/code/*.py`、`out/evidence/*`（state/manifest/ledger/clean_log/profile/field_map/field_alignment） |
+| `quality_checks` | `{passed, failures, warnings, file, checked_at}`，同 `out/quality_checks.json` |
+| `input_snapshot` / `timing` | 输入文件 sha256/bytes；六段耗时与总耗时 |
+| `output_contract_fulfilled` / `out/contract_map.json` | 每个契约字段的 `{required, filled, source}` |
+| `out/manifest.json` | 交付产物清单 + 契约字段列表 |
+| `run_summary` | v3：`run_all.py` 汇总（status/selfcheck_passed/elapsed_s/steps/warnings） |
