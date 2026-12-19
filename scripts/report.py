@@ -252,7 +252,16 @@ def main():
                         "source": f"result.json:results[qid={qid}].effect_size"})
     json.dump(led, open(os.path.join(args.out, "report_numbers.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=1, default=str)
-    print(f"OK: report.md + report_numbers.json（{len(led)} 条数字）| 阶段 {[st.get('name') for st in stages]}")
+    claims = []
+    for i, it in enumerate(led, 1):
+        txt = str(it.get("value"))
+        claims.append({"id": f"C{i:03d}", "qid": it.get("qid"), "field": it.get("field"),
+                       "value": it.get("value"), "text": txt[:10], "source": it.get("source"),
+                       "in_report": bool(txt[:10] in "\n".join(L))})
+    json.dump({"report": "report.md", "n_claims": len(claims), "claims": claims},
+              open(os.path.join(args.out, "report_claims.json"), "w", encoding="utf-8"),
+              ensure_ascii=False, indent=1, default=str)
+    print(f"OK: report.md + report_numbers.json / report_claims.json（{len(led)} 条数字）| 阶段 {[st.get('name') for st in stages]}")
 
 
 if __name__ == "__main__":
