@@ -1,4 +1,4 @@
-# multi-step-data-analysis（v3.0）
+# multi-step-data-analysis（v4.0）
 
 一个可被 Agent 直接调用的**多步骤科研数据分析 Skill**：读 `/input` 的表格 + 数据字典/任务说明，写 `/app/output` 的清洗表、统计/回归/只读 SQL 查询、图表、带数字回填的报告和可复算证据链。全部脚本只依赖 Python 与 `pandas / numpy / scipy / matplotlib / openpyxl / xlrd`（+ 标准库 `sqlite3`），**运行阶段零模型请求**。
 
@@ -11,7 +11,7 @@ python3 <skill目录>/scripts/run_all.py \
 （平台安装路径为 `/skills/weekly-skill`，即 `/skills/weekly-skill/scripts/run_all.py`。）
 
 `run_all.py` 串起完整链路并带自修复与兜底：
-`profile`（概览/字典）→ `make_plan`（零模型草稿）→ `dry-run`（不通过自动移除坏问题）→ `run_pipeline`（六段：import→align→clean→analyze→visualize→report + finalize）→ `selfcheck`（闸门）。结束时保证产出 `out/result.json` 与 `out/report.md`。
+`profile`（概览/字典）→ `make_plan`（零模型草稿）→ `dry-run`（不通过自动移除坏问题）→ `run_pipeline`（六段：import→align→clean→analyze→visualize→report + finalize）→ `selfcheck`（闸门）→ `audit`（独立复算/复核）。结束时保证产出 `out/result.json` 与 `out/report.md`。
 
 ## 目录
 
@@ -29,6 +29,7 @@ python3 <skill目录>/scripts/run_all.py \
 | `scripts/contract_map.py` | `output_contract` 字段→真实产物自动映射（`contract_map.json`） |
 | `scripts/run_pipeline.py` | 六段编排：state / manifest / ledger / dry-run / resume / stale 检测 |
 | `scripts/selfcheck.py` | 质量闸门：状态、结果字段、CI、图表、报告数字回查、契约 |
+| `scripts/audit.py` | 独立复核：从清洗表重算均值/组均值/Pearson/OLS、核对报告数字与 SQL 行数、清洗行数守恒、交付完整性；写 `verification.json`/`audit_report.md` |
 | `scripts/gain_report.py` | 可选诊断：同输入"朴素做法 vs 本 Skill"指标对比（自写基线，非官方对照） |
 | `scripts/tick.py` | 时间预算提醒 |
 | `templates/analysis_plan.md` | 计划格式与 7 类问题示例 |
@@ -44,7 +45,7 @@ python3 <skill目录>/scripts/run_all.py \
 - 输出（`/app/output`）：
   - `result.json`：`case_id`、`status`（`success/partial/failed`）、`results[]`（每问 type/question/统计量/p/效应量/95%CI/前提/解读/error）、`limits/limitations`、`uncertainty`、`cleaning`、`changes`、`artifacts`、契约字段及 `output_contract_fulfilled` 映射；
   - `report.md`、`report_numbers.json`、`figures/*.png`、`figure_index.json`、`stats.json`、`query_results.json`、`query_results/*.csv`（若有 SQL）；
-  - `clean/*.csv`、`evidence/`（`pipeline_state.json`、`run_manifest.json`、`run_ledger.jsonl`、`clean_log.json`、`profile.json`、`field_map.json`、`field_alignment.json`）、`code/*.py`、`quality_checks.json`、`contract_map.json`、`manifest.json`、`run_summary`（在 `result.json` 内）。
+  - `clean/*.csv`（含 `_row_id` 原始行号列）、`evidence/`（`pipeline_state.json`、`run_manifest.json`、`run_ledger.jsonl`、`clean_log.json`、`profile.json`、`field_map.json`、`field_alignment.json`、`cleaning_audit.json`、`cleaning_impact.csv`）、`code/*.py`、`quality_checks.json`、`verification.json`、`audit_report.md`、`report_claims.json`、`data_dictionary.json`、`cleaning_audit.json`/`cleaning_impact.csv`、`figure_captions.md`、`reproduce.sh`、`contract_map.json`、`manifest.json`、`run_summary`（在 `result.json` 内）。`results[]` 带 `data_source`（表名、交付相对路径、`row_ids_sample`）。
 - 工作目录 `/app/work`：`profile.json`、`analysis_plan.json`、中间表与状态文件。
 
 ## 适用与边界
