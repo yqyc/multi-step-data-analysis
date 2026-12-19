@@ -1,4 +1,4 @@
-# VERIFICATION — 本地验证记录（v3.0）
+# VERIFICATION — 本地验证记录（v5.0）
 
 > 验证均在隔离目录进行，不依赖平台隐藏案例；示例与夹具为合成或公开数据的本地副本，包内只保留合成玩具数据（`examples/toy`）。本文件记录"怎么验、验出什么行为"，不提供任何评测答案。
 
@@ -53,7 +53,14 @@ python3 scripts/run_all.py --input examples/toy/input --work /tmp/toyw --out /tm
 - 交付增量：`cleaning_audit.json`、`cleaning_impact.csv`、`data_dictionary.json`、`report_claims.json`、`verification.json`、`audit_report.md`、`figure_captions.md`、`reproduce.sh`、每图 PNG+SVG；`run_all.py` 末尾自动跑 `audit` 并在汇总行显示 `audit=PASS`。
 - 同行借鉴来源（公开仓库，2026-12-19 检索 `agent-6aefb2fd`）：Ficere/multistep-data-analysis-skill（claims/validation）、ferrage110034/rowledger-scientific-analysis（行级证据/PNG+SVG）、Nirene215/buct-p2-04-multistep-data-analysis（lineage/checks）、pujinhuang28-glitch/bohrium-p2-d4-scidata-pipeline（独立 audit）、mekiann/bohrium-p2-multistep-analysis（metric row_ids/result schema）。只借鉴结构，不含对方内容或数据。
 
-## 6. 复现命令
+## 7. v5 修复验证（回归）
+- 重复检测：c1_iris 报告/日志恢复「发现 3 行重复但未删」；c3 Concrete 恢复 25 行重复记录（`duplicates_kept`）；`_row_id` 不再影响去重/异常值/描述统计默认变量。
+- 无表头：原始 `iris.data`（.data，150×5 无表头）与 `wine.data`（178×14 无表头）均可自动读入并产出计划：Iris 自动得到 2 个 group_compare + correlation + describe 共 4 问；Wine 得到 3 个 group_compare + correlation + 回归（`regression of Y on X` 正确解析 y=alcohol）。
+- 契约：同义词/中文/驼峰/JSON-Schema 形契约夹具 null 字段从 4/7 个降为 0；值转为相对路径（`clean/iris.csv`、`report.md`、`figures/Q1_box.png` 等）。
+- SQL 边界：纯 SQL、多数据库、空库、只读权限、中文聚合/前 N 查询均 `RUN_ALL success + selfcheck PASS + audit PASS`；中文销售库 Q1/Q2/Q4 自动 SQL 语义正确。
+- 全夹具回归：toy / c1–c4 / 模拟 Harness 输入均 `RUN_ALL success | selfcheck PASS | audit PASS`。
+
+## 7. 复现命令
 ```bash
 # 玩具示例（见上）
 # 单独复跑段级入口：
