@@ -51,10 +51,10 @@ def profile_df(df):
         cols.append(info)
     dup = int(df.duplicated().sum())
     # 候选列
-    group_cands = [c["name"] for c in cols if c["kind"] != "numeric" and 2 <= c["n_unique"] <= 10]
+    group_cands = [c["name"] for c in cols if c["kind"] != "numeric" and 2 <= c["n_unique"] <= 20]
     # 数值型但取值极少的列（如 class=1/2/3、评分 0-10）也当分组候选
     for c in cols:
-        if c["kind"] == "numeric" and 2 <= c["n_unique"] <= 8 and c["name"] not in group_cands:
+        if c["kind"] == "numeric" and 2 <= c["n_unique"] <= 20 and c["name"] not in group_cands:
             group_cands.append(c["name"])
     num_cands = [c["name"] for c in cols if c["kind"] == "numeric"]
     return {"n_rows": int(len(df)), "n_cols": int(df.shape[1]), "columns": cols,
@@ -71,7 +71,7 @@ def main():
     dictionaries = find_dictionary(args.input)
     tables = {}
     for f in files:
-        if not f["rel"].lower().endswith((".csv", ".tsv", ".sqlite", ".db", ".xlsx", ".xls")):
+        if not f["rel"].lower().endswith((".csv", ".tsv", ".data", ".dat", ".sqlite", ".db", ".xlsx", ".xls")):
             continue
         if os.path.basename(f["rel"]).startswith("~$"):
             continue
