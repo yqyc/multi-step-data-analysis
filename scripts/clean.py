@@ -43,7 +43,7 @@ def main():
     cl = (plan or {}).get("cleaning") or {}
     miss_str = [str(x).strip().lower() for x in (cl.get("missing_codes_str") or DEFAULT_MISSING_STR)]
     miss_num = cl.get("missing_codes_num") or DEFAULT_MISSING_NUM
-    drop_dup = cl.get("drop_duplicates", True)
+    drop_dup = cl.get("drop_duplicates", False)  # 默认只记录不删；显式 true 才删
     dedupe_subset = cl.get("dedupe_subset") or None
     outlier = cl.get("outlier") or {"method": "iqr", "k": 1.5, "action": "flag"}
     miss_action = (cl.get("missing_action") or "keep").lower()  # keep / drop_rows / impute_median / impute_mean
@@ -67,12 +67,20 @@ def main():
         except Exception as e:  # noqa
             log["tables"][f["rel"]] = {"error": str(e)[:200]}
             continue
+        multi = len(ts) > 1
         for tname, df in ts.items():
             if df is None:
                 continue
-            key = f["rel"] if tname == os.path.splitext(os.path.basename(f["path"]))[0] else f"{f['rel']}::{tname}"
+            key = f"{f['rel']}::{tname}" if multi else f["rel"]
             tlog = {"n_before": int(len(df)), "steps": []}
             d = df.copy()
+            # 0) 字段名规整（与 stage_align 同一规则：去首尾空白 + 连续双空格合一）；实际应用到清洗表，保证 plan 用规整列名可跑
+            _orig = [str(c) for c in d.columns]
+            _canon = [str(c).strip().replace("  ", " ") for c in d.columns]
+            _ren = [{"from": a, "to": b} for a, b in zip(_orig, _canon) if a != b]
+            if _ren:
+                d.columns = _canon
+                tlog["steps"].append({"step": "rename_columns", "renamed": _ren})
 
             # 1) 哨兵/缺失码 → NaN（只按规则，不改数据）
             n_missing_total = 0
@@ -89,7 +97,12 @@ def main():
                     if str(s.dtype) == "object":
                         hit = hit | s.isna()
                 if n:
-                    d.loc[hit, c] = pd.NA if not pd.api.types.is_numeric_dtype(s) else float("nan")
+                    if pd.api.types.is_numeric_dtype(s):
+                        if not pd.api.types.is_float_dtype(s):
+                            d[c] = s.astype("float64")
+                        d.loc[hit, c] = float("nan")
+                    else:
+                        d.loc[hit, c] = pd.NA
                     per_col[str(c)] = n
                     n_missing_total += n
             tlog["steps"].append({"step": "missing_to_NA", "total": int(n_missing_total), "per_col": per_col})
@@ -103,6 +116,38 @@ def main():
                         coerced[str(c)] = an - bn
             if coerced:
                 tlog["steps"].append({"step": "coerce_to_numeric", "new_na": coerced})
+            # 1b) 类型不符（文本列里混着数字与非数字）：≥80% 可解析为数字且存在非数字 token → 转数值并记新增缺失
+            mixed = {}
+            sent_after = {}
+            for c in list(d.columns):
+                if pd.api.types.is_numeric_dtype(d[c]):
+                    continue
+                s = d[c]
+                present = s.notna()
+                npres = int(present.sum())
+                if npres < 3:
+                    continue
+                parsed = pd.to_numeric(s, errors="coerce")
+                npar = int(parsed.notna().sum())
+                nbad = npres - npar
+                if npar > 0 and nbad > 0 and npar / npres >= 0.8:
+                    hit = parsed.isin(miss_num)
+                    nsent = int(hit.sum())
+                    if nsent:
+                        parsed = parsed.mask(hit, float("nan"))
+                        sent_after[str(c)] = nsent
+                    d[c] = parsed
+                    mixed[str(c)] = {"n_parsed": npar - nsent, "n_new_na": nbad,
+                                     "n_sentinel_na": nsent,
+                                     "bad_examples": [str(x)[:20] for x in s[present & parsed.isna()].head(3)
+                                                      if pd.to_numeric(pd.Series([x]), errors="coerce").isna().iloc[0]]}
+            if sent_after:
+                tlog["steps"].append({"step": "missing_to_NA", "total": int(sum(sent_after.values())),
+                                      "per_col": sent_after, "note": "类型转数值后识别的数值哨兵码（如 -999）→NA"})
+            if mixed:
+                tlog["steps"].append({"step": "coerce_to_numeric", "new_na": {k: v["n_new_na"] for k, v in mixed.items()},
+                                      "detail": mixed,
+                                      "note": "文本列中 ≥80% 可解析为数字且存在非数字 token，按数值列处理；非数字项记为缺失并列入 changes"})
 
             # 2b) 缺失值处理动作（显式声明才做；默认 keep）
             if miss_action == "drop_rows":
@@ -135,22 +180,25 @@ def main():
                 tlog["steps"].append({"step": "unit_conversion", "done": conv_log})
 
             # 3) 重复行：列少或重复占比高 → 只报告不删（可能是真实重复观测）
-            if drop_dup:
-                before = len(d)
-                dup_n = int(d.duplicated().sum()) if not dedupe_subset else int(d.duplicated(subset=dedupe_subset).sum())
-                risky = (d.shape[1] <= 3) or (before > 0 and dup_n / before > 0.3)
-                if dup_n == 0:
-                    tlog["steps"].append({"step": "drop_duplicates", "n_removed": 0, "subset": dedupe_subset})
-                elif risky and not dedupe_subset:
-                    tlog["steps"].append({"step": "duplicates_kept", "n_found": dup_n,
-                                          "note": "列数≤3 或重复占比>30%：疑似真实重复观测，未删除（需要删请在 plan 写 dedupe_subset）"})
-                else:
-                    if dedupe_subset:
-                        d = d.drop_duplicates(subset=dedupe_subset, keep="first")
-                    else:
-                        d = d.drop_duplicates(keep="first")
-                    tlog["steps"].append({"step": "drop_duplicates", "n_removed": int(before - len(d)),
-                                          "subset": dedupe_subset})
+            before = len(d)
+            dup_n = int(d.duplicated().sum()) if not dedupe_subset else int(d.duplicated(subset=dedupe_subset).sum())
+            risky = (d.shape[1] <= 3) or (before > 0 and dup_n / before > 0.3)
+            if dup_n == 0:
+                tlog["steps"].append({"step": "drop_duplicates", "n_removed": 0, "subset": dedupe_subset})
+            elif not drop_dup and not dedupe_subset:
+                tlog["steps"].append({"step": "duplicates_kept", "n_found": dup_n, "n_removed": 0,
+                                      "note": "默认只记录不删（完整重复行可能是真实重复观测）；确认属录入重复可在 plan 设 drop_duplicates:true 或 dedupe_subset"})
+            elif dedupe_subset:
+                d = d.drop_duplicates(subset=dedupe_subset, keep="first")
+                tlog["steps"].append({"step": "drop_duplicates", "n_removed": int(before - len(d)),
+                                      "subset": dedupe_subset})
+            elif risky:
+                tlog["steps"].append({"step": "duplicates_kept", "n_found": dup_n, "n_removed": 0,
+                                      "note": "列数≤3 或重复占比>30%：疑似真实重复观测，未删除（需要删请在 plan 写 dedupe_subset）"})
+            else:
+                d = d.drop_duplicates(keep="first")
+                tlog["steps"].append({"step": "drop_duplicates", "n_removed": int(before - len(d)),
+                                      "subset": dedupe_subset})
 
             # 4) 异常值：IQR 规则，只标不删（除非 plan 明说 remove）
             out_rule = outlier or {}
