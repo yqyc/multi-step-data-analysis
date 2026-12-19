@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """run_pipeline.py — 多步骤数据分析编排器（第 3 步入口，零模型请求）。
 
-六段固定顺序：import → align → clean → analyze → visualize → report
+六段固定顺序：import → align → clean → analyze → visualize → report（末尾 finalize：拷交付物 + output_contract 映射）
 - state：   work/pipeline_state.json   每阶段 status（complete / failed / skipped）+ reason + 输入产物
 - manifest：work/run_manifest.json     每阶段 script / command / inputs_sha256 / params / seed / versions / outputs
 - ledger：  work/run_ledger.jsonl      每阶段追加一行（ts, stage, action, status, reason）
@@ -224,6 +224,15 @@ STAGE_FUNCS = {"import": stage_import, "align": stage_align, "clean": stage_clea
 
 
 # ---------------- 预检与状态 ----------------
+def norm_type(t):
+    t = str(t or "").strip().lower()
+    return {"linear_regression": "regression", "ols": "regression", "multiple_regression": "regression",
+            "multivariate_regression": "regression", "lm": "regression", "sql": "sql_query",
+            "query": "sql_query", "database_query": "sql_query", "descriptive": "describe",
+            "corr": "correlation", "paired": "paired_compare", "chi_square": "categorical_assoc",
+            "categorical": "categorical_assoc"}.get(t, t)
+
+
 def dry_run(ctx):
     """只预检不执行：plan 合法、问题字段齐、数据文件在。"""
     probs = []
@@ -235,11 +244,13 @@ def dry_run(ctx):
         if not qs:
             probs.append("plan.questions 为空")
         for q in qs:
-            t = q.get("type")
+            t = norm_type(q.get("type"))
             req = {"group_compare": ["outcome", "group"], "correlation": ["x", "y"], "paired_compare": ["columns"],
-                   "categorical_assoc": ["a", "b"], "describe": []}.get(t)
-            if t not in ("group_compare", "correlation", "paired_compare", "categorical_assoc", "describe"):
-                probs.append(f"{q.get('id')}: 未知 type {t}")
+                   "categorical_assoc": ["a", "b"], "describe": [], "regression": ["y"],
+                   "sql_query": ["sql"]}.get(t)
+            if t not in ("group_compare", "correlation", "paired_compare", "categorical_assoc", "describe",
+                         "regression", "sql_query"):
+                probs.append(f"{q.get('id')}: 未知 type {q.get('type')}")
                 continue
             for f in (req or []):
                 if not q.get(f):
@@ -248,10 +259,24 @@ def dry_run(ctx):
                 probs.append(f"{q.get('id')}: columns 需 2 个")
             if t == "group_compare" and q.get("groups") is not None and not isinstance(q.get("groups"), list):
                 probs.append(f"{q.get('id')}: groups 需为数组")
+            if t == "regression":
+                xs = q.get("xs") or q.get("predictors") or q.get("x") or q.get("features")
+                if not xs:
+                    probs.append(f"{q.get('id')}: 缺字段 xs/x（预测变量）")
+                elif not isinstance(xs, (list, str)):
+                    probs.append(f"{q.get('id')}: xs 需为数组或列名")
     if not os.path.isdir(ctx["input"]):
         probs.append(f"input 目录不存在: {ctx['input']}")
     elif not input_files(ctx["input"]):
         probs.append("input 下无数据文件（csv/tsv/sqlite/xlsx）")
+    if plan:
+        wants_sql = any(norm_type(q.get("type")) == "sql_query" for q in (plan.get("questions") or []))
+        if wants_sql:
+            import glob as _glob
+            dbs = _glob.glob(os.path.join(ctx["input"], "**", "*.sqlite"), recursive=True) + \
+                _glob.glob(os.path.join(ctx["input"], "**", "*.db"), recursive=True)
+            if not dbs:
+                probs.append("plan 有 sql_query 问题但 input 下没有 .sqlite/.db 文件")
     # 字段存在性：对照 profile（若已有）或跳过
     prof = load(os.path.join(ctx["work"], "profile.json"))
     if prof and plan:
@@ -259,15 +284,18 @@ def dry_run(ctx):
         for v in (prof.get("tables") or {}).values():
             if "error" in v:
                 continue
-            allcols |= {c.get("name") for c in (v.get("columns") or [])}
-        allcols |= {str(c).strip() for c in allcols}
+            allcols |= {str(c.get("name")).strip().replace("  ", " ") for c in (v.get("columns") or [])}
         for q in plan.get("questions") or []:
-            t = q.get("type")
+            t = norm_type(q.get("type"))
+            xs = q.get("xs") or q.get("predictors") or q.get("x") or q.get("features") or []
+            if isinstance(xs, str):
+                xs = [xs]
             need = {"group_compare": [q.get("outcome"), q.get("group")], "correlation": [q.get("x"), q.get("y")],
                     "paired_compare": q.get("columns") or [], "categorical_assoc": [q.get("a"), q.get("b")],
-                    "describe": []}.get(t, [])
+                    "describe": [], "sql_query": [],
+                    "regression": [q.get("y") or q.get("outcome")] + list(xs)}.get(t, [])
             for c in need:
-                if c and c not in allcols:
+                if c and str(c).strip().replace("  ", " ") not in allcols:
                     probs.append(f"{q.get('id')}: 列不存在: {c}")
     if probs:
         print("DRY-RUN FAIL:")
@@ -300,6 +328,18 @@ def main():
     state_p = os.path.join(args.work, "pipeline_state.json")
     man_p = os.path.join(args.work, "run_manifest.json")
     use_existing = bool(args.resume or args.only)
+    if not use_existing:
+        # 全新运行：清掉上一次的派生产物，避免旧 plan 的残图/残表混进交付目录
+        import shutil as _sh
+        for fn in ("result.json", "stats.json", "report.md", "report_numbers.json", "figure_index.json",
+                   "quality_checks.json", "contract_map.json", "manifest.json", "query_results.json", "gain.json", "gain.md"):
+            fp = os.path.join(args.out, fn)
+            if os.path.exists(fp):
+                os.remove(fp)
+        for dn in ("figures", "clean", "code", "evidence", "query_results"):
+            dp = os.path.join(args.out, dn)
+            if os.path.isdir(dp):
+                _sh.rmtree(dp, ignore_errors=True)
     state = load(state_p) if use_existing else None
     if not isinstance(state, dict) or not state.get("stages"):
         state = {"case_id": (load(args.case, {}) or {}).get("case_id") or (load(args.case, {}) or {}).get("id") or "unknown",
@@ -369,18 +409,25 @@ def main():
         save(man_p, manifest)
         print(f"[{'ok' if ok else 'FAIL'}] {name}: {reason} ({dur}s)")
         if not ok:
-            # 下游标 skipped
+            # 下游标 skipped（从未跑过）或 stale（旧产物已不可信，--resume 会重跑）
             idx = STAGES.index(name)
             for later in STAGES[idx + 1:]:
-                if later not in (state["stages"] or {}) or (state["stages"].get(later) or {}).get("status") != "complete":
-                    state["stages"][later] = {"name": later, "status": "skipped",
-                                              "reason": f"上游 {name} 失败"}
+                prev_l = (state["stages"].get(later) or {}).get("status")
+                state["stages"][later] = {"name": later, "status": "stale" if prev_l == "complete" else "skipped",
+                                          "reason": f"上游 {name} 失败"}
             save(state_p, state)
             break
 
     stages = [state["stages"].get(s, {}) for s in STAGES]
-    if all(s.get("status") == "complete" for s in stages):
-        state["status"] = "success"
+    rp = os.path.join(args.out, "result.json")
+    r = load(rp)
+    all_complete = all(s.get("status") == "complete" for s in stages)
+    if all_complete:
+        # analyze 跑完但有问题失败（result.status=partial）时流水线不算成功：如实标 partial 并让退出码非 0
+        rs = (r or {}).get("status")
+        state["status"] = "success" if rs in (None, "success") else "partial"
+        if state["status"] == "partial":
+            state["reason"] = f"analyze 结果 status={rs}（部分问题失败/受限，见 result.json limits 与 report.md）"
     elif any(s.get("status") == "complete" for s in stages):
         state["status"] = "partial"
     else:
@@ -388,13 +435,21 @@ def main():
     state["finished"] = now()
     save(state_p, state)
 
-    # 把 pipeline 状态写进 result.json（若已存在）
-    rp = os.path.join(args.out, "result.json")
-    r = load(rp)
+    # 把 pipeline 状态写进 result.json（若已存在），再 finalize：拷交付物 + 刷新 output_contract 映射（partial 也交付已有产物）
     if r:
         r["pipeline"] = {"status": state["status"], "stages": [{"name": s.get("name"), "status": s.get("status"),
                                                                  "summary": s.get("summary"), "duration_s": s.get("duration_s")} for s in stages]}
+        r["timing"] = {"stage_duration_s": {s.get("name"): s.get("duration_s") for s in stages},
+                       "total_stage_elapsed_s": round(sum(float(s.get("duration_s") or 0) for s in stages), 2)}
+        if state.get("reason"):
+            r["pipeline"]["reason"] = state["reason"]
         save(rp, r)
+        if all_complete:
+            try:
+                from contract_map import finalize
+                finalize(args.out, args.work, load(args.case, {}) or {})
+            except Exception as e:  # noqa
+                print(f"WARN: finalize 失败（不改变退出码）: {type(e).__name__}: {e}", file=sys.stderr)
 
     print(f"PIPELINE {state['status']}: " + " ".join(f"{s.get('name')}={s.get('status')}" for s in stages))
     sys.exit(0 if state["status"] == "success" else 1)
