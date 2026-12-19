@@ -82,8 +82,14 @@ def load_tables(path):
     if ext in (".sqlite", ".db"):
         return _read_sqlite(path)
     if ext in (".xlsx", ".xls"):
-        df = pd.read_excel(path)
-        return {os.path.basename(path): df}
+        # 读全部工作表：{sheet名: DataFrame}（单表文件 profile 的 key 即文件名）
+        sheets = pd.read_excel(path, sheet_name=None)
+        nonempty = {str(k): v for k, v in sheets.items()
+                    if v is not None and (v.shape[0] > 0 or v.shape[1] > 0)}
+        if nonempty:
+            return nonempty
+        first_k = next(iter(sheets))
+        return {str(first_k): sheets[first_k]}
     df = _read_csv(path)
     return {os.path.splitext(os.path.basename(path))[0]: df}
 
@@ -101,3 +107,23 @@ def find_dictionary(input_dir):
                 hits.append({"path": p, "rel": os.path.relpath(p, input_dir),
                              "ext": os.path.splitext(fn)[1].lower()})
     return hits
+
+
+def canon(s):
+    """列名规整（与 clean.py / stage_align 同一规则）：去首尾空白 + 连续双空格合一。"""
+    return str(s).strip().replace("  ", " ")
+
+
+def canon_question(q):
+    """把问题里的列名/变量名规整为清洗表的规范列名（原始写法与规范写法都能命中真实列）。"""
+    q = dict(q or {})
+    for k in ("outcome", "group", "x", "y", "a", "b"):
+        if isinstance(q.get(k), str):
+            q[k] = canon(q[k])
+    for k in ("columns", "vars", "xs", "predictors", "features"):
+        v = q.get(k)
+        if isinstance(v, str):
+            q[k] = canon(v)
+        elif isinstance(v, list):
+            q[k] = [canon(x) for x in v]
+    return q
