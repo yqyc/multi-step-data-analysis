@@ -10,6 +10,8 @@
 - paired_compare   配对 t / Wilcoxon signed-rank
 - correlation      Pearson / Spearman + Fisher z CI / bootstrap CI
 - categorical_assoc 卡方 + Cramér's V
+- regression       OLS 一元/多元线性回归（F/R²/系数 CI/VIF/残差诊断）
+- sql_query        SQLite 只读 SQL 查询（结果表 + CSV 证据）
 
 产出：/app/output/result.json、stats.json、report.md、figures/*.png。
 """
@@ -634,6 +636,214 @@ def q_categorical(q, df, alpha):
     return out
 
 
+TYPES = {
+    "describe": "describe", "descriptive": "describe", "summary_stats": "describe",
+    "group_compare": "group_compare", "group_comparison": "group_compare", "compare_groups": "group_compare",
+    "group_diff": "group_compare", "anova": "group_compare", "t_test": "group_compare",
+    "paired_compare": "paired_compare", "paired": "paired_compare", "paired_test": "paired_compare",
+    "correlation": "correlation", "corr": "correlation", "correlate": "correlation",
+    "categorical_assoc": "categorical_assoc", "categorical": "categorical_assoc", "chi_square": "categorical_assoc",
+    "chi2": "categorical_assoc", "association": "categorical_assoc",
+    "regression": "regression", "linear_regression": "regression", "ols": "regression",
+    "multiple_regression": "regression", "multivariate_regression": "regression", "lm": "regression",
+    "sql_query": "sql_query", "sql": "sql_query", "query": "sql_query", "database_query": "sql_query",
+}
+
+
+def q_regression(q, df, alpha):
+    """OLS 线性回归（一元/多元）：F 检验 + R²/调整 R² + 系数 b/se/t/p/95%CI + VIF + 残差诊断。"""
+    y = q.get("y") or q.get("outcome") or q.get("dependent") or q.get("target")
+    xs = q.get("xs") or q.get("predictors") or q.get("x") or q.get("features") or q.get("vars")
+    if isinstance(xs, str):
+        xs = [xs]
+    xs = [str(x) for x in (xs or [])]
+    out = {"qid": q.get("id"), "type": "regression", "question": q.get("question") or "",
+           "y": y, "xs": xs, "notes": []}
+    if not y or not xs:
+        out.update({"error": "regression 需要 y（因变量）与 xs/x（预测变量，至少 1 个）", "status": "failed"})
+        return out
+    miss = [c for c in [y] + xs if c not in df.columns]
+    if miss:
+        out.update({"error": f"列不存在: {miss}", "status": "failed"})
+        return out
+    d = df[[y] + xs].apply(pd.to_numeric, errors="coerce").dropna()
+    n, k = len(d), len(xs)
+    out["n"] = int(n)
+    out["alpha"] = alpha
+    if n < k + 3:
+        out.update({"error": f"有效样本 {n} 不足以拟合 {k} 个预测变量（至少需 {k + 3}）", "status": "limited"})
+        out["interpretation"] = f"有效样本不足（n={n}, k={k}），未拟合回归；已如实记录。"
+        return out
+    yv = d[y].to_numpy(float)
+    xv = d[xs].to_numpy(float)
+    if float(np.std(yv)) == 0:
+        out.update({"error": "因变量方差为 0，无法回归", "status": "limited"})
+        return out
+    X = np.column_stack([np.ones(n), xv])
+    if np.linalg.matrix_rank(X) < k + 1:
+        out.update({"error": "设计矩阵秩不足（预测变量共线或存在常量列）", "status": "limited"})
+        return out
+    beta, *_ = np.linalg.lstsq(X, yv, rcond=None)
+    fitted = X @ beta
+    resid = yv - fitted
+    sse = float(np.sum(resid ** 2))
+    sst = float(np.sum((yv - yv.mean()) ** 2))
+    ssr = max(sst - sse, 0.0)
+    dfm, dfr = k, n - k - 1
+    r2 = 1 - sse / sst
+    adj = 1 - (1 - r2) * (n - 1) / dfr
+    mse = sse / dfr
+    fstat = (ssr / dfm) / mse if mse > 0 else None
+    pf = float(ss.f.sf(fstat, dfm, dfr)) if (fstat is not None and fstat > 0) else (0.0 if ssr > 0 else 1.0)
+    cov = mse * np.linalg.inv(X.T @ X)
+    se = np.sqrt(np.diag(cov))
+    tcrit = float(ss.t.ppf(1 - alpha / 2, dfr))
+    names = ["(Intercept)"] + xs
+    coefs = []
+    for i, nm in enumerate(names):
+        b = float(beta[i])
+        s_e = float(se[i])
+        t_v = b / s_e if s_e > 0 else None
+        p_v = float(2 * ss.t.sf(abs(t_v), dfr)) if t_v is not None else None
+        coefs.append({"term": nm, "b": r4(b), "se": r4(s_e), "t": r4(t_v),
+                      "p_value": pval(p_v) if p_v is not None else None,
+                      "ci_95": [r4(b - tcrit * s_e), r4(b + tcrit * s_e)],
+                      "significant": bool(p_v is not None and p_v < alpha)})
+    sy = float(np.std(yv, ddof=1))
+    for i, nm in enumerate(xs, start=1):
+        sx = float(np.std(xv[:, i - 1], ddof=1))
+        if sy > 0 and sx > 0:
+            coefs[i]["std_beta"] = r4(beta[i] * sx / sy)
+    vif = {}
+    if k >= 2:
+        for i, nm in enumerate(xs):
+            others = [j for j in range(k) if j != i]
+            Xo = np.column_stack([np.ones(n), xv[:, others]])
+            try:
+                bo, *_ = np.linalg.lstsq(Xo, xv[:, i], rcond=None)
+                ro = xv[:, i] - Xo @ bo
+                s_oj = float(np.sum((xv[:, i] - xv[:, i].mean()) ** 2))
+                r2o = 1 - float(np.sum(ro ** 2)) / s_oj if s_oj > 0 else 1.0
+                vif[nm] = r4(1 / (1 - r2o)) if r2o < 0.999999 else None
+            except Exception:
+                vif[nm] = None
+    sh = shapiro_check(resid) if n >= 3 else {"test": "Shapiro-Wilk", "p_value": None, "normal": None}
+    dw = float(np.sum(np.diff(resid) ** 2) / sse) if sse > 0 else None
+    rmse = math.sqrt(sse / n)
+    mae = float(np.mean(np.abs(resid)))
+    mag = "大" if r2 >= 0.26 else ("中" if r2 >= 0.13 else ("小" if r2 >= 0.02 else "极小"))
+    sig = bool(pf < alpha)
+    out.update({
+        "test": ("OLS 多元线性回归" if k > 1 else "OLS 一元线性回归"),
+        "design": "linear_regression",
+        "statistic": r4(fstat), "df": [dfm, dfr], "df_model": dfm, "df_resid": dfr,
+        "p_value": pval(pf), "r2": r4(r2), "adj_r2": r4(adj), "rmse": r4(rmse), "mae": r4(mae),
+        "effect_size": {"name": "R²", "value": r4(r2), "adj_r2": r4(adj), "magnitude": mag},
+        "ci_95": coefs[1]["ci_95"] if k >= 1 else coefs[0]["ci_95"],
+        "coefficients": coefs, "significant": sig,
+        "assumptions": {"normality_residuals": sh, "multicollinearity_vif": vif or None,
+                        "durbin_watson": r4(dw)},
+        "residual_summary": desc_one(resid),
+    })
+    try:
+        # 稳健性：仅保留显著预测变量重拟合（若不同则记录）
+        keep = [i for i, nm in enumerate(xs, start=1) if coefs[i]["significant"]]
+        if keep and len(keep) < k:
+            X2 = np.column_stack([np.ones(n)] + [xv[:, i - 1] for i in keep])
+            b2, *_ = np.linalg.lstsq(X2, yv, rcond=None)
+            r2b = 1 - float(np.sum((yv - X2 @ b2) ** 2)) / sst
+            out["sensitivity"] = {"alternative_test": "仅显著预测变量重拟合 OLS",
+                                  "kept": [xs[i - 1] for i in keep], "r2": r4(r2b),
+                                  "consistent": bool((r2b - r2) > -0.1)}
+    except Exception:
+        pass
+    if sh.get("normal") is False:
+        out["notes"].append("残差 Shapiro-Wilk 偏离正态：大样本下系数 CI/p 近似可用，小样本需谨慎")
+    if vif and any(v is not None and v > 5 for v in vif.values()):
+        out["notes"].append("存在 VIF>5 的预测变量（多重共线性），系数解释需谨慎")
+    coef_txt = "；".join(f"{c['term']}: b={c['b']}（95% CI {c['ci_95']}, p={fmt_p(c['p_value'])}）" for c in coefs[1:])
+    out["interpretation"] = (f"以「{y}」为因变量、{'、'.join(xs)} 为预测变量的{out['test']}：n={n}，"
+                             f"R²={r4(r2)}（调整 R²={r4(adj)}），F({dfm},{dfr})={r4(fstat)}，p={fmt_p(pf)}；"
+                             f"{coef_txt}；" + ("模型整体显著。" if sig else "模型整体不显著。")
+                             + " 系数是控制其他变量后的条件关联，不等于因果。")
+    return out
+
+
+def q_sql(q, input_dir, out_dir):
+    """只读 SQL 查询（SQLite）：单条 SELECT/WITH/PRAGMA/EXPLAIN；完整结果写 CSV，预览写 result.json。"""
+    import csv
+    import glob
+    import re
+    import sqlite3
+    sql = (q.get("sql") or q.get("query") or q.get("statement") or "").strip()
+    out = {"qid": q.get("id"), "type": "sql_query", "question": q.get("question") or "", "sql": sql}
+    if not sql:
+        out.update({"error": "sql_query 需要 sql 字段（单条只读查询）", "status": "failed"})
+        return out
+    core = sql.rstrip().rstrip(";").strip()
+    low = core.lower()
+    if ";" in core:
+        out.update({"error": "sql 只允许单条只读查询（检测到多个语句）", "status": "failed"})
+        return out
+    if not re.match(r"^(select|with|pragma|explain)\b", low):
+        out.update({"error": "sql 只允许 SELECT/WITH/PRAGMA/EXPLAIN 只读查询", "status": "failed"})
+        return out
+    if re.search(r"\b(insert|update|delete|drop|alter|create|replace|attach|detach|vacuum|reindex|trigger)\b", low):
+        out.update({"error": "sql 含写操作关键字，被拒绝（只读）", "status": "failed"})
+        return out
+    dbs = sorted(glob.glob(os.path.join(input_dir, "**", "*.sqlite"), recursive=True)
+                 + glob.glob(os.path.join(input_dir, "**", "*.db"), recursive=True))
+    db = q.get("database") or q.get("db") or q.get("source")
+    db_path = None
+    if db:
+        cand = db if os.path.isabs(db) else os.path.join(input_dir, db)
+        if os.path.exists(cand):
+            db_path = cand
+        else:
+            hits = [d for d in dbs if os.path.basename(d).lower() == os.path.basename(str(db)).lower()
+                    or os.path.splitext(os.path.basename(d))[0].lower() == str(db).lower()]
+            db_path = hits[0] if hits else None
+        if db_path is None:
+            out.update({"error": f"找不到数据库: {db}（input 里有: {[os.path.relpath(d, input_dir) for d in dbs]}）",
+                        "status": "failed"})
+            return out
+    elif len(dbs) == 1:
+        db_path = dbs[0]
+    elif not dbs:
+        out.update({"error": "input 下没有 .sqlite/.db 数据库文件", "status": "failed"})
+        return out
+    else:
+        out.update({"error": "input 下有多个数据库文件，请用 database 指定: "
+                             + ", ".join(os.path.relpath(d, input_dir) for d in dbs), "status": "failed"})
+        return out
+    con = sqlite3.connect("file:%s?mode=ro" % db_path.replace("\\", "/"), uri=True)
+    try:
+        cur = con.execute(core)
+        cols = [d[0] for d in (cur.description or [])]
+        raw_rows = cur.fetchall()
+    finally:
+        con.close()
+    vals = []
+    for row in raw_rows:
+        vals.append([(v if isinstance(v, (int, float, str, bytes)) or v is None else str(v)) for v in row])
+    out.update({"database": os.path.relpath(db_path, input_dir), "columns": cols, "n_rows": len(vals),
+                "rows": vals[:100], "truncated": len(vals) > 100, "status": "ok"})
+    qdir = os.path.join(out_dir, "query_results")
+    os.makedirs(qdir, exist_ok=True)
+    fp = os.path.join(qdir, "%s.csv" % (q.get("id") or "query"))
+    with open(fp, "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(cols)
+        for row in vals[:5000]:
+            w.writerow(["" if v is None else v for v in row])
+    out["file"] = fp
+    preview = " | ".join(", ".join("NULL" if v is None else str(v) for v in r) for r in vals[:3])
+    out["interpretation"] = (f"只读 SQL 查询（{out['database']}）返回 {len(vals)} 行 × {len(cols)} 列"
+                             f"（列：{', '.join(map(str, cols[:12]))}）；前 3 行：{preview[:180]}"
+                             + ("（预览截断 100 行，完整见 CSV）" if len(vals) > 100 else ""))
+    return out
+
+
 # ---------- 主流程 ----------
 def main():
     ap = argparse.ArgumentParser()
@@ -643,7 +853,7 @@ def main():
     ap.add_argument("--case", default="/input/case.json")
     args = ap.parse_args()
 
-    from common import read_json, sha256_file, write_json, list_input_files
+    from common import read_json, sha256_file, write_json, list_input_files, canon_question
 
     plan = read_json(args.plan, None)
     if not plan:
@@ -659,7 +869,7 @@ def main():
     tables = {}
     for key, path in (clean_log.get("clean_files") or {}).items():
         try:
-            tables[key] = pd.read_csv(path)
+            tables[key] = pd.read_csv(path).rename(columns=lambda c: str(c).strip().replace("  ", " "))
         except Exception as e:  # noqa
             print(f"WARN: 读不到清洗表 {path}: {e}", file=sys.stderr)
 
@@ -685,15 +895,26 @@ def main():
                 return v
         return next(iter(tables.values())) if tables else None
 
+    input_dir = os.path.dirname(os.path.abspath(args.case)) if args.case and os.path.isfile(args.case) else "/input"
+
     results = []
-    for q in questions:
+    for q0 in questions:
+        q = canon_question(q0)
+        t = TYPES.get(str(q.get("type") or "").strip().lower(), q.get("type"))
+        if t == "sql_query":
+            try:
+                r = q_sql(q, input_dir, args.out)
+            except Exception as e:  # noqa
+                r = {"qid": q.get("id"), "type": "sql_query", "error": f"{type(e).__name__}: {e}"[:300],
+                     "status": "failed"}
+            results.append(r)
+            continue
         df = get_df(q)
         if df is None:
             results.append({"qid": q.get("id"), "type": q.get("type"), "error": "无可用数据表",
                             "status": "failed", "p_value": None, "effect_size": None})
             continue
         try:
-            t = q.get("type")
             if t == "describe":
                 r = q_describe(q, df)
             elif t == "group_compare":
@@ -704,6 +925,8 @@ def main():
                 r = q_correlation(q, df, alpha)
             elif t == "categorical_assoc":
                 r = q_categorical(q, df, alpha)
+            elif t == "regression":
+                r = q_regression(q, df, alpha)
             else:
                 r = {"qid": q.get("id"), "type": t, "error": f"未知问题类型 {t}", "status": "failed"}
         except Exception as e:  # noqa
@@ -711,8 +934,6 @@ def main():
             traceback.print_exc()
             r = {"qid": q.get("id"), "type": q.get("type"), "error": f"{type(e).__name__}: {e}"[:300],
                  "status": "failed", "p_value": None, "effect_size": None}
-        if r.get("status") in ("failed", "limited") or r.get("p_value") is None:
-            pass
         results.append(r)
 
     figs = []  # 04: 图形由 viz.py 生成；analyze 不写图
@@ -732,7 +953,7 @@ def main():
             cis.append({"qid": r["qid"], "ci_95": ci})
 
     limits = []
-    failed = [r["qid"] for r in results if r.get("status") == "failed" or r.get("error")]
+    failed = [r["qid"] for r in results if r.get("status") == "failed" or (r.get("error") and r.get("status") != "limited")]
     limited = [r["qid"] for r in results if r.get("status") == "limited"]
     if failed:
         limits.append("以下问题分析失败，未产出有效结论: " + ", ".join(map(str, failed)))
@@ -785,14 +1006,17 @@ def main():
         "limits": limits,
     }
 
-    for name, req in contract_fields(case):
-        if name not in result:
-            result[name] = None
-            limits.append(f"契约字段 {name} 未产出，已占位 null（待人工补）")
+    result["query_results"] = [r for r in results if r.get("type") == "sql_query"]
+    write_json(os.path.join(args.out, "query_results.json"), result["query_results"])
 
     write_json(os.path.join(args.out, "result.json"), result)
     write_json(os.path.join(args.out, "stats.json"), {"results": results, "meta": {
         "case_id": case_id, "alpha": alpha, "seed": SEED, "n_questions": len(questions)}})
+    try:
+        from contract_map import apply_contract
+        apply_contract(args.out, args.work, result, case, write=True)
+    except Exception as e:  # noqa
+        print(f"WARN: contract_map 失败（不阻断主流程）: {type(e).__name__}: {e}", file=sys.stderr)
     print(f"OK: {len(results)} 个问题 -> result.json / stats.json | status={status} | limits {len(limits)}")
     if failed or limited:
         print("  limits:", limits)
@@ -813,7 +1037,9 @@ def _changes_from_clean(log):
     for k, t in (log.get("tables") or {}).items():
         for s in t.get("steps", []):
             step = s.get("step")
-            if step == "drop_duplicates" and s.get("n_removed"):
+            if step == "rename_columns" and s.get("renamed"):
+                ch.append({"table": k, "step": step, "renamed": s["renamed"]})
+            elif step == "drop_duplicates" and s.get("n_removed"):
                 ch.append({"table": k, "step": step, "n_removed": s["n_removed"]})
             elif step == "duplicates_kept" and s.get("n_found"):
                 ch.append({"table": k, "step": step, "n_found": s["n_found"], "note": s.get("note")})
