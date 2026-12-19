@@ -4,7 +4,7 @@
 科研人员交给 Agent 的常是"一批原始表 + 一句需求"：缺失码、重复记录、字段名不规整、类型混入文本、要做组间差异/回归/数据库查询、要图和能放进组会材料的说明。常见 Agent 能吐出结论，但过程不可复核：不知道清洗掉多少行、为什么选 t 还是 Welch、效应量和区间是多少、图为何这样画、换份同结构数据还能不能跑。本题要求把这条链做成可被 Agent 调用的 Skill，并在固定案例上给出可复核的结果与规则。它难在**多步耦合**：前一步口径走偏，后面数字和图全错；也难在**失败也要诚实**：缺表/错 SQL/单组样本要识别并说明，而不是编一个结果。
 
 ## 好作品
-`multi-step-data-analysis`（v3.0）：一条命令跑完，人/Agent 可改计划复跑。
+`multi-step-data-analysis`（v5.0）：一条命令跑完，人/Agent 可改计划复跑。
 
 - **入口**：`python3 /skills/weekly-skill/scripts/run_all.py --input /input --work /app/work --out /app/output --case /input/case.json`
   自动串 `profile → make_plan → dry-run → run_pipeline（import→align→clean→analyze→visualize→report + finalize）→ selfcheck`。零模型请求、无网络、无密钥；`run_all` 自修复（移除 dry-run 不过的问题、失败用保守计划重试）并保证产出 `result.json` 与 `report.md`。
@@ -23,7 +23,8 @@
    - 列名不存在、未知问题类型、回归缺预测变量、空计划、SQL 写操作/多语句/缺表/缺库、空表、单组样本等坏输入均被如实标记（`failed`/`limited`/`partial`），不静默产出假结果；
    - 失败后改计划重跑会重跑受影响段；输入/计划变更会触发 `stale`；
    - 最坏情况（脚本中途失败）仍写出 `result.json`（`status=failed` + limits）与占位报告，便于下游识别与恢复。
-4. **效率**：运行零模型请求、单次全链在本地合成示例约 20 秒内完成（依赖已装环境），把 Agent 的推理预算留给"读懂题面与写/改计划"，而不是反复手工调库。
+4. **效率**：运行零模型请求、单次全链在本地合成示例约 20 秒内完成（依赖已装环境），把 Agent 的推理预算留给"读懂题面与写/改计划"，而不是反复手工调库。合成 toy 上可用 `scripts/gain_report.py baseline/metrics/compare` 复现同一输入下"脚本化朴素做法 vs 本 Skill"的指标对照（仅为诊断性示意，非平台官方分数）。
+5. **创新点与可验证证据**：清洗/分析/图表/复核全链确定性脚本 + 报告数字 claim 回账 + 独立 `audit.py` 从清洗表重算 + 清洗行数对账 + 行级 `_row_id`/`data_source` 溯源 + 契约自动映射；每项均可在 `out/verification.json`、`audit_report.md`、`report_claims.json`、`cleaning_audit.json` 中找到对应检查记录。
 
 ## 适用条件与限制
 - 适用：CSV/TSV/XLSX/XLS/SQLite 的多步骤分析交付（描述/分组/配对/相关/分类关联/OLS/只读 SQL）。
