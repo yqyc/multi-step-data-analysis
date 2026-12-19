@@ -16,7 +16,8 @@ import os
 import shutil
 
 EVIDENCE_FILES = ("pipeline_state.json", "run_manifest.json", "run_ledger.jsonl",
-                  "clean_log.json", "profile.json", "field_map.json", "field_alignment.json")
+                  "clean_log.json", "profile.json", "field_map.json", "field_alignment.json",
+                  "cleaning_audit.json", "cleaning_impact.csv")
 
 
 def _load(p, d=None):
@@ -99,6 +100,16 @@ def prepare_outputs(out_dir, work_dir):
         if fn.endswith(".py"):
             try:
                 shutil.copyfile(os.path.join(here, fn), os.path.join(code_dst, fn))
+            except Exception:
+                pass
+    # 额外把工作区里的审计/字典/声明文件带到 out 根（若已生成）
+    for src_name, dst_name in (("data_dictionary.json", "data_dictionary.json"),
+                               ("cleaning_audit.json", "cleaning_audit.json"),
+                               ("cleaning_impact.csv", "cleaning_impact.csv")):
+        sp = os.path.join(work_dir, src_name)
+        if os.path.exists(sp):
+            try:
+                shutil.copyfile(sp, os.path.join(out_dir, dst_name))
             except Exception:
                 pass
     return cleaned
@@ -191,8 +202,16 @@ def build_artifacts(out_dir, work_dir, result):
         "uncertainty": result.get("uncertainty") or [],
         "cleaning": result.get("cleaning") or {}, "cleaning_rules": clean_log.get("rules") or {},
         "cleaning_log_tables": cleaned_summary,
+        "cleaning_audit": clean_log.get("cleaning_audit") or _load(os.path.join(work_dir, "cleaning_audit.json"), {}),
         "field_map": field_map, "field_alignment": field_tables,
-        "data_dictionary": (profile.get("dictionaries") or []),
+        "data_dictionary": (_load(os.path.join(out_dir, "data_dictionary.json"), None)
+                            or _load(os.path.join(work_dir, "data_dictionary.json"), None)
+                            or (profile.get("dictionaries") or [])),
+        "verification": result.get("verification") or _load(os.path.join(out_dir, "verification.json"), {}),
+        "claims": _load(os.path.join(out_dir, "report_claims.json"), None) or _load(os.path.join(out_dir, "report_numbers.json"), []),
+        "figure_captions": os.path.join(out_dir, "figure_captions.md") if os.path.exists(os.path.join(out_dir, "figure_captions.md")) else None,
+        "lineage": [{"qid": r.get("qid"), "type": r.get("type"), **(r.get("data_source") or {})}
+                    for r in results if r.get("data_source")],
         "pipeline": result.get("pipeline") or {"status": state.get("status"),
                                                 "stages": state.get("stages")},
         "reproducibility": result.get("reproducibility") or {}, "manifest": manifest,
@@ -222,13 +241,26 @@ def resolve(field, result, arts):
 
     # order matters: specific before generic
     if has("clean"):
-        if has("log", "rule", "step", "action", "missing", "outlier", "dedup", "change"):
+        if has("audit", "impact", "reconcil", "log", "rule", "step", "action", "missing", "outlier", "dedup", "change"):
+            v, s = pick("cleaning_audit")
+            if v is not None:
+                return v, s
             v, s = pick("cleaning")
             return (v, s) if v is not None else pick("cleaning_rules")
         v, s = pick("cleaned_data")
         if v is not None:
             return v, s
         return pick("cleaned_tables")
+    if has("verif", "audit", "selfcheck"):
+        v, s = pick("verification")
+        return (v, s) if v is not None else pick("quality_checks")
+    if has("claim",):
+        return pick("claims")
+    if has("lineage", "provenance", "rowid", "row_id", "source_rows"):
+        return pick("lineage") if pick("lineage")[0] is not None else result.get("results")
+    if has("caption",):
+        v, s = pick("figure_captions")
+        return (v, s) if v is not None else pick("figure_index")
     if has("sql", "quer", "database", "dbquery"):
         return pick("query_results")
     if has("regress", "model", "coefficient", "predict"):
