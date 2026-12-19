@@ -10,6 +10,14 @@ description: "多步骤科研数据分析 Skill：一条命令从 /input 的 CSV
 
 不适用（写进 `limits`，不要硬算）：没有数据文件；只要求口头结论不落盘；生存分析、混合模型、时间序列、机器学习建模等未覆盖方法。
 
+## Harness 运行手册（先读 30 秒，再动手）
+1. **先读题**：`/input/case.json` 的 `case_id`（逐字复制，不猜）、`output_contract`、`/input/task.md`、数据字典；列出题面**逐条要求**（几个问题、哪张表/哪些列、是否要 SQL、清洗规则如去重/异常/填补）。
+2. **先跑一条命令**（见下），它自动生成 `work/analysis_plan.json` 草稿并执行全部阶段。
+3. **对照检查**：打开 `work/analysis_plan.json` 与 `out/result.json.results[]`，确认题面每个要求都有对应问题且列名/类型正确；题面提到 SQL/数据库时先跑 `scripts/db_schema.py` 看 schema，再把 `sql_query` 问题补进 `analysis_plan.json`（只读单条 SELECT），重跑同一条命令。
+4. **看状态**：`out/result.json.status`、`out/limits`、`out/quality_checks.json`、`out/verification.json`。`partial` 就按 `results[].error/limits` 改 plan 再重跑（或 `run_pipeline.py --resume`）；不要把 `failed`/`limited` 当成功。
+5. **交付名固定**：`/app/output/result.json`（必须叫这个名字）、`report.md`、`figures/`、`clean/`、`evidence/`；不要改 `scripts/` 里的方法，不要联网，不要写账号/密钥，不要把预制答案写进输出；做不到的写进 `limits`。
+6. 预算：64 次模型请求 / 900 秒 / 每次响应 16384 token；时间紧就先保住 `result.json + report.md + figures` 的已有产物。
+
 ## 最快且推荐：一条命令
 ```bash
 python3 /skills/weekly-skill/scripts/run_all.py \
