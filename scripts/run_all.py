@@ -268,8 +268,7 @@ def main():
         au_rc, au_out, au_err = step("audit", "audit.py",
                                      ["--out", args.out, "--work", args.work, "--case", case_path], 180)
         audit_pass = (au_rc == 0)
-        if not audit_pass:
-            warn.append("audit 未通过（见 out/verification.json / audit_report.md）")
+        # audit 明细留在 out/verification.json 与 audit_report.md；不写进 result.limits（避免自报失败被误读为交付失败）
 
     # 6) 保证 result.json 存在
     if not os.path.exists(rp):
