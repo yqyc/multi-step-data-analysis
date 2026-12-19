@@ -1,0 +1,115 @@
+{
+ "case_id": "local-iris-001",
+ "status": "success",
+ "note": "示例产物摘录（由 scripts 在本机真实运行后脱敏路径），不是任何正式案例答案",
+ "results": [
+  "{'qid': 'Q1', 'type': 'group_compare', 'n': 150, 'test': 'Welch ANOVA（方差不齐）', 'statistic': 138.9083, 'df': [2, 92.21], 'p_value': 0.0, 'effect_size': {'name': 'eta²', 'value': 0.6187, 'ci_95': [0.5383, 0.6986]}, 'assumptions': {'normality': [{'level': 'Iris-setosa', 'test': 'Shapiro-Wilk', 'statistic': 0.9777, 'p_value': 0.459513, 'normal': True}, {'level': 'Iris-versicolor', 'test': 'Shapiro-Wilk', 'statistic': 0.9778, 'p_value': 0.464737, 'normal': True}, {'level': 'Iris-virginica', 'test': 'Shapiro-Wilk', 'statistic': 0.9712, 'p_value': 0.258315, 'normal': True}], 'variance': {'test': 'Levene(center=median)', 'statistic': 6.3527, 'p_value': 0.00225853, 'equal_var': False}}, 'sensitivity': {'alternative_test': 'Kruskal-Wallis', 'alternative_p': 8.91873e-22, 'consistent': True}, 'interpretation': '3 组「sepal_length」整体比较：Welch ANOVA（方差不齐） 统计量 138.9083，df=(2, 92.21)，p=<1e-300，eta²=0.6187（大）。整体差异显著（p<α）；Holm 校正后两两显著：Iris-setosa vs Iris-versicolor、Iris-setosa vs Iris-virginica、Iris-versicolor vs Iris-virginica。'}",
+  "{'qid': 'Q2', 'type': 'correlation', 'n': 150, 'test': 'Spearman 秩相关', 'statistic': 0.936, 'df': None, 'p_value': 5.38365e-69, 'effect_size': {'name': 'Spearman rho', 'value': 0.936, 'ci_95': [0.9125, 0.9501]}, 'assumptions': {'normality': {'petal_length': {'test': 'Shapiro-Wilk', 'statistic': 0.8764, 'p_value': 7.54542e-10, 'normal': False}, 'petal_width': {'test': 'Shapiro-Wilk', 'statistic': 0.9026, 'p_value': 1.86476e-08, 'normal': False}}}, 'sensitivity': {'alternative_test': 'Pearson', 'alternative_p': 5.77666e-86, 'consistent': True}, 'interpretation': '「petal_length」与「petal_width」的 Spearman 秩相关: r=0.936（95% CI [0.9125, 0.9501]），n=150，p=5.38e-69；相关显著。相关不等于因果。'}",
+  "{'qid': 'Q3', 'type': 'describe', 'n': None, 'test': None, 'statistic': None, 'df': None, 'p_value': None, 'interpretation': 'sepal_length: n=150，均值 5.8433±0.8281，中位 5.8（IQR 1.3），范围 4.3–7.9；sepal_width: n=150，均值 3.054±0.4336，中位 3.0（IQR 0.5），范围 2.0–4.4；petal_length: n=150，均值 3.7587±1.7644，中位 4.35（IQR 3.5），范围 1.0–6.9；petal_width: n=150，均值 1.1987±0.7632，中位 1.3（IQR 1.5），范围 0.1–2.5'}"
+ ],
+ "output_contract_fulfilled": {
+  "cleaned_data": {
+   "filled": true,
+   "source": "result.cleaned_data"
+  },
+  "statistical_results": {
+   "filled": true,
+   "source": "result.statistical_results"
+  },
+  "assumptions": {
+   "filled": true,
+   "source": "result.assumptions"
+  },
+  "figures": {
+   "filled": true,
+   "source": "result.figures"
+  },
+  "report": {
+   "filled": true,
+   "source": "artifacts.report_path"
+  },
+  "quality_checks": {
+   "filled": true,
+   "source": "out/quality_checks.json"
+  },
+  "reproducibility": {
+   "filled": true,
+   "source": "result.reproducibility"
+  },
+  "limitations": {
+   "filled": true,
+   "source": "result.limitations"
+  },
+  "summary": {
+   "filled": true,
+   "source": "result.summary"
+  },
+  "unknown_custom_field": {
+   "filled": false,
+   "source": null
+  }
+ },
+ "limitations": "['契约字段 unknown_custom_field 未找到对应产物，已置 null']",
+ "cleaning": {
+  "iris.csv": {
+   "n_before": 150,
+   "n_after": 150,
+   "steps": [
+    {
+     "step": "missing_to_NA",
+     "total": 0,
+     "per_col": {}
+    },
+    {
+     "step": "duplicates_kept",
+     "n_found": 3,
+     "n_removed": 0,
+     "note": "默认只记录不删（完整重复行可能是真实重复观测）；确认属录入重复可在 plan 设 drop_duplicates:true 或 dedupe_subset"
+    },
+    {
+     "step": "outlier_iqr",
+     "action": "flag",
+     "k": 1.5,
+     "flagged": {
+      "sepal_width": {
+       "n": 4,
+       "lower": 2.05,
+       "upper": 4.05
+      }
+     }
+    }
+   ]
+  }
+ },
+ "figures": [
+  {
+   "qid": "Q1",
+   "chart": "boxplot",
+   "file": "Q1_box.png",
+   "why": "组间比较：箱线图看分布/中位数/IQR/离群点，比均值±SD 更稳"
+  },
+  {
+   "qid": "Q2",
+   "chart": "scatter",
+   "file": "Q2_scatter.png",
+   "why": "两数值变量：散点看关系形态、离群点与线性/单调趋势"
+  },
+  {
+   "qid": "Q3",
+   "chart": "histogram",
+   "file": "Q3_hist.png",
+   "why": "描述性分布：直方图看形态/偏态/多峰（配合 describe 的 n/均值/SD/中位/IQR）"
+  }
+ ],
+ "quality_checks": {
+  "passed": true,
+  "warnings": "['output_contract 字段为 null: unknown_custom_field（未自动映射到产物，见 contract_map.json；可手工在 result.json 补或确认该字段可空）']",
+  "summary": {
+   "results": 3,
+   "stat_questions": 2,
+   "figures": 3,
+   "contract_fields": 10,
+   "stages_complete": true
+  }
+ }
+}
