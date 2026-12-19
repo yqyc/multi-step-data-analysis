@@ -105,7 +105,7 @@ def input_files(inp):
     out = []
     for root, _, files in os.walk(inp):
         for fn in sorted(files):
-            if fn.lower().endswith((".csv", ".tsv", ".sqlite", ".db", ".xlsx", ".xls")):
+            if fn.lower().endswith((".csv", ".tsv", ".data", ".dat", ".sqlite", ".db", ".xlsx", ".xls")):
                 p = os.path.join(root, fn)
                 out.append({"rel": os.path.relpath(p, inp), "sha256": sha256(p)})
     return out
