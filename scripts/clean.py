@@ -61,7 +61,7 @@ def main():
                            "tables": {}}
 
     files = [f for f in list_input_files(args.input)
-             if f["rel"].lower().endswith((".csv", ".tsv", ".sqlite", ".db", ".xlsx", ".xls"))]
+             if f["rel"].lower().endswith((".csv", ".tsv", ".data", ".dat", ".sqlite", ".db", ".xlsx", ".xls"))]
     for f in files:
         try:
             ts = load_tables(f["path"])
@@ -187,25 +187,29 @@ def main():
                 tlog["steps"].append({"step": "unit_conversion", "done": conv_log})
 
             # 3) 重复行：列少或重复占比高 → 只报告不删（可能是真实重复观测）
+            # 注意：_row_id 是行号辅助列（每行唯一），判断重复必须排除，否则永远查不到重复
+            _dup_cols = [c for c in d.columns if c != "_row_id"]
+            _orig_ncols = len(_dup_cols)
             before = len(d)
-            dup_n = int(d.duplicated().sum()) if not dedupe_subset else int(d.duplicated(subset=dedupe_subset).sum())
-            risky = (d.shape[1] <= 3) or (before > 0 and dup_n / before > 0.3)
+            dup_n = int(d.duplicated(subset=_dup_cols).sum()) if not dedupe_subset else int(d.duplicated(subset=dedupe_subset).sum())
+            risky = (_orig_ncols <= 3) or (before > 0 and dup_n / before > 0.3)
             if dup_n == 0:
                 tlog["steps"].append({"step": "drop_duplicates", "n_removed": 0, "subset": dedupe_subset})
             elif not drop_dup and not dedupe_subset:
                 tlog["steps"].append({"step": "duplicates_kept", "n_found": dup_n, "n_removed": 0,
                                       "note": "默认只记录不删（完整重复行可能是真实重复观测）；确认属录入重复可在 plan 设 drop_duplicates:true 或 dedupe_subset"})
             elif dedupe_subset:
-                d = d.drop_duplicates(subset=dedupe_subset, keep="first")
+                _sub = [c for c in dedupe_subset if c in d.columns]
+                d = d.drop_duplicates(subset=_sub, keep="first")
                 tlog["steps"].append({"step": "drop_duplicates", "n_removed": int(before - len(d)),
                                       "subset": dedupe_subset})
-            elif risky:
-                tlog["steps"].append({"step": "duplicates_kept", "n_found": dup_n, "n_removed": 0,
-                                      "note": "列数≤3 或重复占比>30%：疑似真实重复观测，未删除（需要删请在 plan 写 dedupe_subset）"})
             else:
-                d = d.drop_duplicates(keep="first")
-                tlog["steps"].append({"step": "drop_duplicates", "n_removed": int(before - len(d)),
-                                      "subset": dedupe_subset})
+                # 计划显式 drop_duplicates:true 时尊重指令；高风险形状只加一条提示，不改变用户明确要求
+                d = d.drop_duplicates(subset=_dup_cols, keep="first")
+                st_rec = {"step": "drop_duplicates", "n_removed": int(before - len(d)), "subset": dedupe_subset}
+                if risky:
+                    st_rec["note"] = "列数≤3 或重复占比>30%：已按计划显式要求删除重复，请确认属录入重复"
+                tlog["steps"].append(st_rec)
 
             # 4) 异常值：IQR 规则，只标不删（除非 plan 明说 remove）
             out_rule = outlier or {}
@@ -214,7 +218,7 @@ def main():
             flagged = {}
             if act != "none":
                 for c in d.columns:
-                    if not pd.api.types.is_numeric_dtype(d[c]):
+                    if c == "_row_id" or not pd.api.types.is_numeric_dtype(d[c]):
                         continue
                     s = d[c]
                     q1, q3 = s.quantile(0.25), s.quantile(0.75)
