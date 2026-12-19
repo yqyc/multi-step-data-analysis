@@ -317,9 +317,15 @@ def main():
         # 结果路径必须能在 result.json 里找到（qid 存在）
         if c.get("qid") and not any(str(r.get("qid")) == str(c.get("qid")) for r in results):
             bad_claims.append(f"{c.get('id')}:qid??")
-    A.add("report_claims_verified", bool(claims) and not bad_claims,
-          f"{len(claims)} claims checked; missing in report: {bad_claims[:6]}" if bad_claims else
-          f"{len(claims)} report numbers re-found in report.md and linked to results")
+    _expect_claims = any((r.get("p_value") is not None or r.get("effect_size"))
+                         for r in results if isinstance(r, dict) and not r.get("error"))
+    if not claims and not _expect_claims:
+        A.add("report_claims_verified", len(rep) >= 100,
+              "no p/effect numeric claims expected for this run type (e.g., SQL-only); report present")
+    else:
+        A.add("report_claims_verified", bool(claims) and not bad_claims,
+              f"{len(claims)} claims checked; missing in report: {bad_claims[:6]}" if bad_claims else
+              f"{len(claims)} report numbers re-found in report.md and linked to results")
     fig_idx = res.get("figure_index") or load(os.path.join(out, "figure_index.json"), []) or []
     bad_fig = []
     for it in fig_idx:
