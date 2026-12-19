@@ -15,7 +15,7 @@ python3 /skills/weekly-skill/scripts/run_all.py \
 [ok] dry-run#1 (0.2s) rc=0 | DRY-RUN PASS: 3 个问题；输入文件 1 个
 [ok] pipeline (15.6s) rc=0 | PIPELINE success: import=complete align=complete clean=complete analyze=complete visualize=complete report=complete
 [ok] selfcheck (0.2s) rc=0 | PASS: status=success | 3 个结果 | 六段 complete | 契约齐全 | 报告/图表/证据链 OK
-RUN_ALL success | results=3 | selfcheck=PASS | elapsed=20.1s
+RUN_ALL success | results=3 | selfcheck=PASS | audit=PASS | elapsed=20.1s
 ```
 
 ## 2. 生成的计划（`/tmp/toyw/analysis_plan.json` 摘要，自动后已确认）
@@ -54,7 +54,7 @@ RUN_ALL success | results=3 | selfcheck=PASS | elapsed=20.1s
  "limits": []
 }
 ```
-产物目录（示意）：`result.json`、`report.md`、`figures/Q1_group_compare.png` 等 3 张（`figure_index.json` 记 chart+why）、`clean/toy.csv`、`evidence/`（pipeline_state/run_manifest/run_ledger/clean_log/profile/field_map/field_alignment）、`code/`、`quality_checks.json`、`contract_map.json`、`manifest.json`、`stats.json`。
+产物目录（示意）：`result.json`、`report.md`、`figures/Q1_group_compare.png` 等 3 张（`figure_index.json` 记 chart+why）、`clean/toy.csv`、`evidence/`（pipeline_state/run_manifest/run_ledger/clean_log/profile/field_map/field_alignment）、`code/`、`quality_checks.json`、`verification.json`、`audit_report.md`、`report_claims.json`、`data_dictionary.json`、`cleaning_audit.json`、`cleaning_impact.csv`、`figure_captions.md`、`reproduce.sh`、`contract_map.json`、`manifest.json`、`stats.json`（图为 PNG+SVG）。
 
 ## 4. 失败示例（示意）
 把 `analysis_plan.json` 中某问题改成不存在的列 → `dry-run` 报 `Q1: 列不存在: ...`：直接跑 `run_pipeline.py` 会 FAIL 并提示改计划；跑 `run_all.py` 会移除该问题、记录 `removed_questions` 后继续其余问题，并在 `run_summary` 中留痕。若 SQL 写成写操作，该问题 `failed`、整体 `partial`、`selfcheck FAIL`，不会静默成功。
