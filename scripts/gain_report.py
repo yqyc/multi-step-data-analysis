@@ -59,7 +59,7 @@ def cmd_baseline(args):
     os.makedirs(out_dir, exist_ok=True)
     df = None
     for f in list_input_files(args.input):
-        if f["rel"].lower().endswith((".csv", ".tsv", ".sqlite", ".db", ".xlsx", ".xls")):
+        if f["rel"].lower().endswith((".csv", ".tsv", ".data", ".dat", ".sqlite", ".db", ".xlsx", ".xls")):
             try:
                 ts = load_tables(f["path"])
                 cand = next((v for v in ts.values() if v is not None and len(v) >= 3), None)
