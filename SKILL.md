@@ -15,9 +15,9 @@ description: "多步骤科研数据分析 Skill：一条命令从 /input 的 CSV
 python3 /skills/weekly-skill/scripts/run_all.py \
   --input /input --work /app/work --out /app/output --case /input/case.json
 ```
-它会依次：`profile`（读表/字典）→ `make_plan`（零模型请求从题面+真实列名起草计划）→ `dry-run`（不过则自动移除坏问题）→ `run_pipeline`（六段+finalize）→ `selfcheck`（闸门）。无论成功/部分成功，只要输入可读，结束时**一定存在**：
-- `/app/output/result.json`（`case_id`、`status`、`results[]`、`limits/limitations`、`uncertainty`、契约字段、`artifacts`、`run_summary`）
-- `/app/output/report.md`、`figures/*.png`（如已出图）、`quality_checks.json`、`contract_map.json`、`evidence/`（state/manifest/ledger 等）、`clean/*.csv`、`code/*.py`
+它会依次：`profile`（读表/字典+结构化字段字典）→ `make_plan`（零模型请求从题面+真实列名起草计划）→ `dry-run`（不过则自动移除坏问题）→ `run_pipeline`（六段+finalize）→ `selfcheck`（闸门）→ `audit`（独立复核：从清洗表重算均值/组均值/Pearson/OLS、核对报告数字、清洗行数守恒）。无论成功/部分成功，只要输入可读，结束时**一定存在**：
+- `/app/output/result.json`（`case_id`、`status`、`results[]` 含行号溯源 `data_source`、`verification`、`limits/limitations`、`uncertainty`、契约字段、`artifacts`、`run_summary`）
+- `/app/output/report.md`、`figures/*.png|svg`、`figure_index.json`、`figure_captions.md`、`report_claims.json`、`data_dictionary.json`、`cleaning_audit.json`、`cleaning_impact.csv`、`verification.json`、`audit_report.md`、`reproduce.sh`、`quality_checks.json`、`contract_map.json`、`evidence/`、`clean/*.csv`（含 `_row_id` 原始行号）、`code/*.py`
 
 退出码 0 表示 `result.json` 已产出；看 `result.json.status`（`success` / `partial` / `failed`）判断质量，不要只看退出码。
 
@@ -64,5 +64,6 @@ python3 /skills/weekly-skill/scripts/run_all.py \
 ## Verification（交付前 30 秒）
 ```bash
 python3 /skills/weekly-skill/scripts/selfcheck.py --out /app/output --case /input/case.json --work /app/work
+python3 /skills/weekly-skill/scripts/audit.py --out /app/output --work /app/work --case /input/case.json
 ```
-`PASS` + `result.json.status == "success"`；`work/pipeline_state.json` 六段 complete；`run_ledger.jsonl` ≥6 行；`result.json.output_contract_fulfilled` 每项 filled（或 limits 有说明）；`report.md` 每问有检验/统计量/df/p/效应量/CI/解读。
+`selfcheck PASS` + `audit PASS`（或仅 warn）+ `result.json.status == "success"`；`work/pipeline_state.json` 六段 complete；`run_ledger.jsonl` ≥6 行；`result.json.output_contract_fulfilled` 每项 filled（或 limits 有说明）；`report.md` 每问有检验/统计量/df/p/效应量/CI/解读；`verification.json`/`audit_report.md` 记录独立复算结果；`report_claims.json` 里每个数字在报告可找到且指回 `results[qid]`。
