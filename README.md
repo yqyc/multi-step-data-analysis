@@ -1,4 +1,4 @@
-# multi-step-data-analysis（v4.0）
+# multi-step-data-analysis（v5.0）
 
 一个可被 Agent 直接调用的**多步骤科研数据分析 Skill**：读 `/input` 的表格 + 数据字典/任务说明，写 `/app/output` 的清洗表、统计/回归/只读 SQL 查询、图表、带数字回填的报告和可复算证据链。全部脚本只依赖 Python 与 `pandas / numpy / scipy / matplotlib / openpyxl / xlrd`（+ 标准库 `sqlite3`），**运行阶段零模型请求**。
 
