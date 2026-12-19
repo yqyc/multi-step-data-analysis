@@ -85,7 +85,9 @@ def main():
         L.append(f"### {k}（{t.get('n_before')} → {t.get('n_after')} 行）")
         for st in t.get("steps", []):
             step = st.get("step")
-            if step == "missing_to_NA":
+            if step == "rename_columns":
+                L.append("- 字段名规整（已应用到清洗表）：" + "; ".join(f"{r['from']!r}→{r['to']!r}" for r in (st.get("renamed") or [])[:8]))
+            elif step == "missing_to_NA":
                 pc = st.get("per_col") or {}
                 L.append(f"- 缺失码→NA：共 {st.get('total')} 处" + (f"（{', '.join(f'{a}:{b}' for a, b in list(pc.items())[:8])}）" if pc else ""))
             elif step == "drop_duplicates":
@@ -151,12 +153,48 @@ def main():
         if r.get("difference"):
             L.append(f"- 差值：{r['difference'].get('mean_diff')}（单位 {r['difference'].get('unit')}）")
         if r.get("posthoc"):
-            L.append("- 两两比较（Holm）：" + "；".join(f"{p.get('pair')} p_adj={p.get('p_holm')}{'*' if p.get('significant_holm') else ''}" for p in r["posthoc"]))
+            L.append("- 两两比较（Holm）：" + "；".join(
+                f"{p.get('pair')} p_adj={('<1e-300' if p.get('p_holm') == 0 else p.get('p_holm'))}{'*' if p.get('significant_holm') else ''}"
+                for p in r["posthoc"]))
+        if r.get("coefficients"):
+            L.append(f"- 回归拟合：R²={r.get('r2')}，调整 R²={r.get('adj_r2')}，RMSE={r.get('rmse')}，MAE={r.get('mae')}；"
+                     f"F({r.get('df_model')},{r.get('df_resid')})={r.get('statistic')}，p={('<1e-300' if r.get('p_value') == 0 else r.get('p_value'))}")
+            for c in r["coefficients"]:
+                L.append(f"  - 系数 {c.get('term')}: b={c.get('b')}，SE={c.get('se')}，t={c.get('t')}，p={c.get('p_value')}，"
+                         f"95% CI {c.get('ci_95')}" + (f"，标准化 β={c.get('std_beta')}" if c.get("std_beta") is not None else "")
+                         + ("（显著）" if c.get("significant") else ""))
+            ra = r.get("assumptions") or {}
+            if ra.get("durbin_watson") is not None:
+                L.append(f"- 残差诊断：Durbin-Watson={ra.get('durbin_watson')}；VIF={ra.get('multicollinearity_vif')}")
         if r.get("sensitivity"):
             se = r["sensitivity"]
-            L.append(f"- 敏感性：换 {se.get('alternative_test')} p={se.get('alternative_p')}，结论{'一致' if se.get('consistent') else '不一致'}")
+            if "alternative_test" in se:
+                L.append(f"- 敏感性：换 {se.get('alternative_test')} p={se.get('alternative_p')}，结论{'一致' if se.get('consistent') else '不一致'}")
+            else:
+                L.append(f"- 敏感性：{se.get('alternative_test')}（保留 {se.get('kept')}，R²={se.get('r2')}）")
+        if r.get("notes"):
+            L.append("- 备注：" + "；".join(str(n) for n in r["notes"]))
         if r.get("interpretation"):
             L.append(f"- 解读：{r['interpretation']}")
+        L.append("")
+
+    # 3b 数据库查询
+    qres = [x for x in res.get("results", []) if x.get("type") in ("sql_query", "sql")]
+    if qres:
+        L.append("## 3b. 数据库查询（只读 SQL）")
+        for x in qres:
+            L.append(f"### {x.get('qid')}｜{x.get('database') or '—'}｜{x.get('n_rows')} 行")
+            L.append(f"- SQL：`{x.get('sql')}`")
+            if x.get("error"):
+                L.append(f"- 错误：{x['error']}")
+                continue
+            L.append(f"- 列：{', '.join(map(str, x.get('columns') or []))}")
+            for row in (x.get("rows") or [])[:5]:
+                L.append("- " + " | ".join("NULL" if v is None else str(v) for v in row))
+            if x.get("file"):
+                L.append(f"- 完整结果：{os.path.basename(x['file'])}（前 5000 行）")
+            if x.get("interpretation"):
+                L.append(f"- 解读：{x['interpretation']}")
         L.append("")
 
     # 4 图表
@@ -178,8 +216,12 @@ def main():
 
     # 6 限制
     L.append("## 6. 限制与不确定性")
-    lims = res.get("limitations") or res.get("limits") or []
+    lims = [x for x in (res.get("limitations") or res.get("limits") or [])
+            if not str(x).startswith("契约字段 ")]  # 契约映射在 finalize 重算，report 阶段尚未生成的产物不误报
+    extra = [x for x in (res.get("limitations") or []) if str(x).startswith("契约字段 ")]
     L.extend([f"- {x}" for x in lims] if lims else ["- 未声明额外限制（见 results[].assumptions 与 sensitivity）"])
+    if extra:
+        L.append(f"- 契约字段尚未映射 {len(extra)} 个（交付前由 finalize/selfcheck 复核，见 quality_checks.json）")
     L.append("")
 
     # 7 复现
@@ -189,7 +231,8 @@ def main():
     for k, v in list((rep.get("input_sha256") or {}).items())[:8]:
         L.append(f"- sha256 `{k}`: `{str(v)[:16]}…`")
     L.append("- 流水线阶段：" + "；".join(
-        f"{st.get('name')}={st.get('status')}({st.get('duration_s')}s)" for st in stages) if stages else "- （无 state）")
+        (f"{st.get('name')}={st.get('status')}({st.get('duration_s')}s)" if st.get("status")
+         else f"{st.get('name')}=生成中（本报告）") for st in stages) if stages else "- （无 state）")
     L.append("")
 
     open(os.path.join(args.out, "report.md"), "w", encoding="utf-8").write("\n".join(L))
