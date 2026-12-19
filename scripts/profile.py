@@ -93,6 +93,42 @@ def main():
     out = {"input_dir": args.input, "files": files, "dictionaries": dictionaries, "tables": tables}
     write_json(args.out, out)
 
+    # 结构化字段字典（可直接交付/复核）：列名、类型、缺失、单位/说明（从字典文件按列名匹配抽取）
+    import re as _re
+    dd_lines = []
+    for d in dictionaries:
+        try:
+            dd_lines += open(d["path"], encoding="utf-8", errors="replace").read().splitlines()
+        except Exception:
+            pass
+    dd = {"generated_from": "profile.py (input data + dictionary files)", "dictionary_files": [d["rel"] for d in dictionaries],
+          "tables": {}}
+    for k, t in tables.items():
+        if "error" in t:
+            dd["tables"][k] = {"error": t.get("error")}
+            continue
+        cols = []
+        for c0 in t.get("columns") or []:
+            nm = str(c0.get("name"))
+            desc, unit = None, None
+            for ln in dd_lines:
+                m = _re.match(r"^\s*[-*#]*\s*([^\s:：]{1,80})\s*[:：]\s*(.+)$", ln)
+                if m and m.group(1).strip() == nm:
+                    desc = m.group(2).strip()[:200]
+                    mu = _re.search(r"(?:单位|unit)\s*[:：]?\s*([^\s,，;；)）]{1,16})", desc, _re.I)
+                    if mu:
+                        unit = mu.group(1).strip("。.")
+                    break
+            cols.append({"name": nm, "dtype": c0.get("dtype"), "kind": c0.get("kind"),
+                         "role": ("outcome/feature candidate" if c0.get("kind") == "numeric" else "categorical/group candidate"),
+                         "n_unique": c0.get("n_unique"), "missing_na": c0.get("missing_na"),
+                         "missing_sentinel_like": c0.get("missing_sentinel_like"),
+                         "unit": unit, "description": desc})
+        dd["tables"][k] = {"source_file": t.get("source_file"), "n_rows": t.get("n_rows"),
+                           "n_cols": t.get("n_cols"), "duplicate_rows": t.get("duplicate_rows"),
+                           "columns": cols}
+    write_json(os.path.join(os.path.dirname(os.path.abspath(args.out)), "data_dictionary.json"), dd)
+
     print(f"OK: {len(tables)} 张表 | 字典文件 {len(dictionaries)} 个 -> {args.out}")
     for k, t in tables.items():
         if "error" in t:
