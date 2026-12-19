@@ -70,4 +70,11 @@
 | `input_snapshot` / `timing` | 输入文件 sha256/bytes；六段耗时与总耗时 |
 | `output_contract_fulfilled` / `out/contract_map.json` | 每个契约字段的 `{required, filled, source}` |
 | `out/manifest.json` | 交付产物清单 + 契约字段列表 |
-| `run_summary` | v3：`run_all.py` 汇总（status/selfcheck_passed/elapsed_s/steps/warnings） |
+| `run_summary` | `run_all.py` 汇总（status/selfcheck_passed/audit_passed/elapsed_s/steps/warnings） |
+| `results[].data_source` | v4 行级溯源：`{table, clean_file, n_rows, row_id_column:"_row_id", row_ids_sample}` |
+| `verification` | v4 独立复核摘要 `{passed, pass, warn, fail, file:"verification.json", audit_report:"audit_report.md"}` |
+| `out/verification.json` / `audit_report.md` | 逐项检查（独立复算/报告 claims/清洗对账/交付完整性） |
+| `out/report_claims.json` | 报告数字 claim 账本（id/qid/field/value/text/source/in_report） |
+| `out/data_dictionary.json` | 结构化字段字典（每表每列类型/缺失/单位/说明） |
+| `out/cleaning_audit.json` / `cleaning_impact.csv` | 清洗行数对账与逐步影响表（`_row_id` 原始行号） |
+| `out/figure_captions.md` / `out/reproduce.sh` | 图注与一键复跑脚本 |
