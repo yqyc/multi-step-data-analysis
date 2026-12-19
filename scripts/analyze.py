@@ -873,13 +873,12 @@ def main():
         except Exception as e:  # noqa
             print(f"WARN: 读不到清洗表 {path}: {e}", file=sys.stderr)
 
-    def get_df(q):
+    def choose_key(q):
         t = q.get("table")
         if t and t in tables:
-            return tables[t]
+            return t
         if len(tables) == 1:
-            return next(iter(tables.values()))
-        # 按列名匹配
+            return next(iter(tables))
         cols = set()
         for c in ("outcome", "group", "x", "y", "a", "b"):
             if q.get(c):
@@ -892,8 +891,12 @@ def main():
                 cols.add(c)
         for k, v in tables.items():
             if cols <= set(v.columns):
-                return v
-        return next(iter(tables.values())) if tables else None
+                return k
+        return next(iter(tables)) if tables else None
+
+    def get_df(q):
+        k = choose_key(q)
+        return tables.get(k) if k else None
 
     input_dir = os.path.dirname(os.path.abspath(args.case)) if args.case and os.path.isfile(args.case) else "/input"
 
@@ -935,6 +938,29 @@ def main():
             r = {"qid": q.get("id"), "type": q.get("type"), "error": f"{type(e).__name__}: {e}"[:300],
                  "status": "failed", "p_value": None, "effect_size": None}
         results.append(r)
+
+    # 行级溯源：每个统计/描述结果附清洗表来源与样例行号（_row_id 指原始输入行，1-based 不含表头）
+    clean_files = clean_log.get("clean_files") or {}
+    for q0, r in zip(questions, results):
+        if not isinstance(r, dict) or r.get("type") == "sql_query" or r.get("error"):
+            continue
+        k = choose_key(canon_question(q0))
+        if not k or k not in tables:
+            continue
+        df = tables[k]
+        cf = clean_files.get(k)
+        rec = {"table": k, "clean_file": (os.path.join("clean", os.path.basename(cf)) if cf else None),
+               "n_rows": int(len(df))}
+        if "_row_id" in df.columns:
+            vals = []
+            for x in df["_row_id"].dropna().head(5).tolist():
+                try:
+                    vals.append(int(x) if float(x).is_integer() else float(x))
+                except Exception:
+                    vals.append(x)
+            rec["row_id_column"] = "_row_id"
+            rec["row_ids_sample"] = vals
+        r["data_source"] = rec
 
     figs = []  # 04: 图形由 viz.py 生成；analyze 不写图
 
