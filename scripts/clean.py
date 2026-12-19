@@ -15,6 +15,7 @@
 
 用法：python3 scripts/clean.py --plan /app/work/analysis_plan.json --input /input --work /app/work
 """
+import json
 import argparse
 import os
 import sys
@@ -81,6 +82,12 @@ def main():
             if _ren:
                 d.columns = _canon
                 tlog["steps"].append({"step": "rename_columns", "renamed": _ren})
+
+            # 0b) 行级溯源：加原始行号列 _row_id（1-based，不含表头），后续清洗保留；供结果回指数据行
+            if "_row_id" not in d.columns:
+                d.insert(0, "_row_id", range(1, len(d) + 1))
+                tlog["steps"].append({"step": "add_row_id", "column": "_row_id",
+                                      "note": "原始行号(1-based，不含表头)，供行级溯源"})
 
             # 1) 哨兵/缺失码 → NaN（只按规则，不改数据）
             n_missing_total = 0
@@ -238,7 +245,50 @@ def main():
 
     log["clean_files"] = tables_out
     write_json(os.path.join(args.work, "clean_log.json"), log)
-    print(f"OK: 清洗完成 {len(tables_out)} 张表 -> {clean_dir} | 日志 {os.path.join(args.work, 'clean_log.json')}")
+
+    # 清洗影响表与对账摘要（可复核：每步影响数量 + 行数守恒）
+    impact = []
+    audited = {}
+    for k, t in log.get("tables", {}).items():
+        if "error" in t:
+            audited[k] = {"error": t.get("error")}
+            continue
+        removed_total = 0
+        flagged_total = 0
+        for st in t.get("steps") or []:
+            nm = st.get("step")
+            removed = int(st.get("n_removed") or 0)
+            if nm == "drop_missing_rows":
+                removed = int(st.get("n_removed") or 0)
+            removed_total += removed
+            fl = st.get("flagged") or {}
+            if isinstance(fl, dict):
+                for vv in fl.values():
+                    if isinstance(vv, dict):
+                        flagged_total += int(vv.get("n") or 0)
+            extra = {kk: vv for kk, vv in st.items() if kk not in ("step", "flagged", "renamed")}
+            impact.append({"table": k, "step": nm, "n_before": t.get("n_before"), "n_after": t.get("n_after"),
+                           "n_removed": removed, "n_flagged": sum(int(vv.get("n") or 0) for vv in fl.values()
+                                                                  if isinstance(vv, dict)) if isinstance(fl, dict) else 0,
+                           "detail": json.dumps(extra, ensure_ascii=False, default=str)[:300]})
+        rec = {"n_before": t.get("n_before"), "n_after": t.get("n_after"), "n_removed_total": removed_total,
+               "n_flagged_total": flagged_total,
+               "reconciled": (t.get("n_before") is not None and t.get("n_after") is not None
+                              and int(t["n_after"]) == int(t["n_before"]) - removed_total),
+               "cleaned_file": t.get("cleaned_file"), "steps": len(t.get("steps") or [])}
+        audited[k] = rec
+    log["cleaning_audit"] = {"tables": audited, "all_reconciled": all(
+        v.get("reconciled") for v in audited.values() if "error" not in v)}
+    write_json(os.path.join(args.work, "clean_log.json"), log)
+    write_json(os.path.join(args.work, "cleaning_audit.json"), log["cleaning_audit"])
+    import csv as _csv
+    with open(os.path.join(args.work, "cleaning_impact.csv"), "w", encoding="utf-8", newline="") as _f:
+        w = _csv.DictWriter(_f, fieldnames=["table", "step", "n_before", "n_after", "n_removed", "n_flagged", "detail"])
+        w.writeheader()
+        for row in impact:
+            w.writerow(row)
+    print(f"OK: 清洗完成 {len(tables_out)} 张表 -> {clean_dir} | 日志 {os.path.join(args.work, 'clean_log.json')}"
+          f" | 影响表 cleaning_impact.csv / cleaning_audit.json")
     if not tables_out:
         sys.exit(2)
 
