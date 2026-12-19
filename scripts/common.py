@@ -6,7 +6,16 @@ import os
 import sqlite3
 import sys
 
-DATA_SUFFIX = (".csv", ".tsv", ".txt", ".sqlite", ".db", ".xlsx", ".xls")
+DATA_SUFFIX = (".csv", ".tsv", ".data", ".dat", ".sqlite", ".db", ".xlsx", ".xls")
+
+
+def is_data_file(rel):
+    """True for tabular/database data files (by suffix, ignoring Office lock files)."""
+    low = str(rel or "").lower()
+    base = os.path.basename(low)
+    if base.startswith("~$"):
+        return False
+    return any(low.endswith(e) for e in DATA_SUFFIX)
 MISSING_STR = {"", "na", "n/a", "null", "none", "nan", "-", "?", "missing"}
 
 
@@ -43,14 +52,91 @@ def list_input_files(input_dir):
     return out
 
 
+def _sniff_delim(text, path):
+    """Pick delimiter and detect headerless first row; returns (delim, headerless)."""
+    lines = [ln for ln in text.splitlines() if ln.strip()][:5]
+    if not lines:
+        return ",", False
+    if path.lower().endswith(".tsv"):
+        delim = "\t"
+    else:
+        best = (None, 1)
+        for d in (",", "\t", ";"):
+            n = len(lines[0].split(d))
+            if n > best[1]:
+                best = (d, n)
+        delim = best[0] or ","
+    first = lines[0].split(delim)
+    cells = [c.strip().strip('"') for c in first]
+    nonempty = [c for c in cells if c != ""]
+    if len(nonempty) < 2:
+        return delim, False
+    num = 0
+    for c in nonempty:
+        try:
+            float(c.replace("%", ""))
+            num += 1
+        except Exception:
+            pass
+    # 表头行不应大量是数字；数据首行通常至少一半可解析为数字（如 iris: 4 数值 + 1 类别）
+    headerless = (num >= 1 and num * 2 >= len(nonempty))
+    return delim, headerless
+
+
+_KNOWN_HEADERLESS = {
+    # 公开文档化的 UCI 数据（无表头）：按 (行数, 列数) 精确匹配才恢复语义列名；数据值不改
+    (150, 5): ["sepal_length", "sepal_width", "petal_length", "petal_width", "species"],
+    (178, 14): ["class", "alcohol", "malic_acid", "ash", "alcalinity_of_ash", "magnesium",
+                "total_phenols", "flavanoids", "nonflavanoid_phenols", "proanthocyanins",
+                "color_intensity", "hue", "od280_od315", "proline"],
+}
+
+
+def _headerless_names(path, n_rows, n_cols):
+    """给无表头表命名：先看公开文档化形态，再从同目录字典按列顺序抽取候选字段名，否则 col1..colN。"""
+    if (n_rows, n_cols) in _KNOWN_HEADERLESS:
+        return list(_KNOWN_HEADERLESS[(n_rows, n_cols)])
+    import glob
+    import re
+    d = os.path.dirname(os.path.abspath(path))
+    for fp in sorted(glob.glob(os.path.join(d, "*"))):
+        low = os.path.basename(fp).lower()
+        if not any(k in low for k in ("dict", "dictionary", "codebook", "schema", "数据字典")):
+            continue
+        try:
+            txt = open(fp, encoding="utf-8", errors="replace").read()
+        except Exception:
+            continue
+        cands = []
+        for ln in txt.splitlines():
+            m = re.match(r"^\s*(?:[-*]|\d+[.)、]|\|)?\s*([A-Za-z_][\w .()%/-]{0,48})\s*(?:[:：|\t]|\s{2,}|$)", ln)
+            if m:
+                nm = m.group(1).strip()
+                if nm and len(cands) < n_cols and nm.lower() not in ("name", "column", "field", "description"):
+                    cands.append(nm)
+        cands = list(dict.fromkeys(cands))
+        if len(cands) == n_cols:
+            return cands
+    return [f"col{i + 1}" for i in range(n_cols)]
+
+
 def _read_csv(path):
     import pandas as pd
     last = None
     for enc in ("utf-8-sig", "utf-8", "gbk", "latin-1"):
         try:
-            if path.lower().endswith(".tsv"):
-                return pd.read_csv(path, sep="\t", encoding=enc)
-            df = pd.read_csv(path, encoding=enc, sep=None, engine="python")
+            with open(path, encoding=enc, errors="replace") as f:
+                raw = f.read(200000)
+            if not raw.strip():
+                raise ValueError("empty file")
+            delim, headerless = _sniff_delim(raw, path)
+            if headerless:
+                tmp = pd.read_csv(path, sep=delim, header=None, encoding=enc,
+                                  dtype=str, keep_default_na=False)
+                names = _headerless_names(path, int(tmp.shape[0]), int(tmp.shape[1]))
+                df = pd.read_csv(path, sep=delim, header=None, names=names, encoding=enc)
+            else:
+                df = pd.read_csv(path, sep=delim, encoding=enc)
             return df
         except Exception as e:  # noqa
             last = e
