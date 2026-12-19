@@ -34,7 +34,7 @@ def profile_df(df):
         info = {"name": str(c), "dtype": str(s.dtype), "kind": col_kind(s)}
         n_null = int(s.isna().sum())
         low = s.astype(str).str.strip().str.lower()
-        n_sent = int(low.isin(SENTINELS_STR).sum())
+        n_sent = max(0, int(low.isin(SENTINELS_STR).sum()) - n_null)  # NaN→"nan" 已被 n_null 计过，不重复计
         info["missing_na"] = n_null
         info["missing_sentinel_like"] = n_sent
         info["n_unique"] = int(s.nunique(dropna=True))
@@ -81,8 +81,9 @@ def main():
             tables[f["rel"]] = {"error": str(e)[:200]}
             print(f"WARN: 读取失败 {f['rel']}: {e}", file=sys.stderr)
             continue
+        multi = len(ts) > 1
         for tname, df in ts.items():
-            key = f"{f['rel']}::{tname}" if tname != os.path.splitext(os.path.basename(f["path"]))[0] else f["rel"]
+            key = f"{f['rel']}::{tname}" if multi else f["rel"]
             if df is None:
                 tables[key] = {"error": "unreadable"}
             else:
