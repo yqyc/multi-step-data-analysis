@@ -47,6 +47,12 @@ python3 scripts/run_all.py --input examples/toy/input --work /tmp/toyw --out /tm
 - `quality_checks.passed=true`（0 failures / 0 warnings）；`output_contract` 7/7 填充；`out/` 含 `report.md`、`figures/`、`clean/`、`code/`、`evidence/`、`query_results/`、`contract_map.json`、`manifest.json`。
 说明：模拟器只验证"Agent 能否按 SKILL 跑通"，不等同于平台官方模型/评测结果。
 
+## 6. v4 可核验性增量（同一批夹具）
+- 行级溯源：清洗表新增 `_row_id`（原始 1-based 行号）；每个统计/描述结果带 `data_source`（表名、`clean/<表>.csv` 相对路径、行数、`row_ids_sample`）。
+- 独立复核 `audit.py`：对 toy / 本地 4 夹具 / 模拟 Harness 输入均输出 `verification.json`（PASS；16 项 pass、0 fail；含故意不可映射自定义字段的夹具各 1 warn），并复算通过：describe 均值/n、group 各组 n/mean/SD、Pearson/Spearman、OLS 系数/R²、SQL CSV 行数、清洗行数守恒、报告 claims 回查。
+- 交付增量：`cleaning_audit.json`、`cleaning_impact.csv`、`data_dictionary.json`、`report_claims.json`、`verification.json`、`audit_report.md`、`figure_captions.md`、`reproduce.sh`、每图 PNG+SVG；`run_all.py` 末尾自动跑 `audit` 并在汇总行显示 `audit=PASS`。
+- 同行借鉴来源（公开仓库，2026-12-19 检索 `agent-6aefb2fd`）：Ficere/multistep-data-analysis-skill（claims/validation）、ferrage110034/rowledger-scientific-analysis（行级证据/PNG+SVG）、Nirene215/buct-p2-04-multistep-data-analysis（lineage/checks）、pujinhuang28-glitch/bohrium-p2-d4-scidata-pipeline（独立 audit）、mekiann/bohrium-p2-multistep-analysis（metric row_ids/result schema）。只借鉴结构，不含对方内容或数据。
+
 ## 6. 复现命令
 ```bash
 # 玩具示例（见上）
