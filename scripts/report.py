@@ -58,7 +58,7 @@ def main():
     L.append("## 1. 数据与字段对齐")
     tables = {}
     for f in (prof.get("files") or []):
-        if f.get("rel", "").lower().endswith((".csv", ".tsv", ".sqlite", ".db", ".xlsx", ".xls")):
+        if f.get("rel", "").lower().endswith((".csv", ".tsv", ".data", ".dat", ".sqlite", ".db", ".xlsx", ".xls")):
             tables[f.get("rel")] = f
     L.append(f"- 输入数据文件：{', '.join(list(tables.keys())[:8]) or '见 profile.json'}")
     pt = prof.get("tables") or {}
@@ -87,6 +87,9 @@ def main():
             step = st.get("step")
             if step == "rename_columns":
                 L.append("- 字段名规整（已应用到清洗表）：" + "; ".join(f"{r['from']!r}→{r['to']!r}" for r in (st.get("renamed") or [])[:8]))
+            elif step == "add_row_id":
+                L.append(f"- 行号溯源：清洗表首列 `{st.get('column')}` = 原始输入行号（1-based，不含表头），仅用于回查原始行，不参与统计")
+
             elif step == "missing_to_NA":
                 pc = st.get("per_col") or {}
                 L.append(f"- 缺失码→NA：共 {st.get('total')} 处" + (f"（{', '.join(f'{a}:{b}' for a, b in list(pc.items())[:8])}）" if pc else ""))
@@ -141,10 +144,12 @@ def main():
         if r.get("test"):
             pv = r.get('p_value')
             ptxt = "<1e-300" if pv == 0 else pv
-            L.append(f"- 检验：{r.get('test')}；统计量 {r.get('statistic')}；df={r.get('df')}；p={ptxt}")
+            dftxt = f"；df={r.get('df')}" if r.get('df') is not None else ""
+            L.append(f"- 检验：{r.get('test')}；统计量 {r.get('statistic')}{dftxt}；p={ptxt}")
         e = r.get("effect_size") or {}
         if e:
-            L.append(f"- 效应量：{e.get('name')}={e.get('value')}（{e.get('magnitude', '')}）"
+            magtxt = f"（{e.get('magnitude')}）" if e.get("magnitude") else ""
+            L.append(f"- 效应量：{e.get('name')}={e.get('value')}{magtxt}"
                      + (f"，95% CI {e.get('ci_95')}" if e.get("ci_95") else ""))
         ci = (r.get("ci_95") or (r.get("difference") or {}).get("ci_95")
               or (r.get("difference") or {}).get("median_diff_ci_95"))
