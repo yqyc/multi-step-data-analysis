@@ -1,0 +1,1144 @@
+{
+ "protocol": "同输入、同 plan、同度量脚本 scripts/gain_report.py；基线=gain_report.py baseline（朴素脚本化做法：直接 t/ANOVA/Pearson/OLS，无清洗留痕、无前提检验、无效应量/CI、无图/回填/证据三件套、不规整列名）。不是平台基础 Agent 实测，平台会自行生成白板对照。",
+ "measured_at": "2026-12-19",
+ "python": "3.13.14",
+ "pandas": "3.1.2",
+ "numpy": "2.5.5",
+ "scipy": "1.18.1",
+ "cases": [
+  {
+   "id": "iris_public",
+   "case_id": "local-iris-001",
+   "input": "公开 UCI Iris（150 行，5 列，3 品种）+ 字典 + 中文任务文本（make_plan 从文本草拟）",
+   "status": "success",
+   "n_results": 3,
+   "pipeline_state": {
+    "import": "complete",
+    "align": "complete",
+    "clean": "complete",
+    "analyze": "complete",
+    "visualize": "complete",
+    "report": "complete"
+   },
+   "selfcheck": {
+    "passed": true,
+    "failures": [],
+    "warnings": [
+     "output_contract 字段为 null: unknown_custom_field（未自动映射到产物，见 contract_map.json；可手工在 result.json 补或确认该字段可空）"
+    ],
+    "summary": {
+     "results": 3,
+     "stat_questions": 2,
+     "figures": 3,
+     "contract_fields": 10,
+     "stages_complete": true
+    }
+   },
+   "contract": {
+    "cleaned_data": {
+     "filled": true,
+     "source": "result.cleaned_data"
+    },
+    "statistical_results": {
+     "filled": true,
+     "source": "result.statistical_results"
+    },
+    "assumptions": {
+     "filled": true,
+     "source": "result.assumptions"
+    },
+    "figures": {
+     "filled": true,
+     "source": "result.figures"
+    },
+    "report": {
+     "filled": true,
+     "source": "artifacts.report_path"
+    },
+    "quality_checks": {
+     "filled": true,
+     "source": "out/quality_checks.json"
+    },
+    "reproducibility": {
+     "filled": true,
+     "source": "result.reproducibility"
+    },
+    "limitations": {
+     "filled": true,
+     "source": "result.limitations"
+    },
+    "summary": {
+     "filled": true,
+     "source": "result.summary"
+    },
+    "unknown_custom_field": {
+     "filled": false,
+     "source": null
+    }
+   },
+   "cleaning": {
+    "iris.csv": {
+     "n_before": 150,
+     "n_after": 150,
+     "steps": [
+      "missing_to_NA",
+      "duplicates_kept",
+      "outlier_iqr"
+     ]
+    }
+   },
+   "results_digest": [
+    {
+     "qid": "Q1",
+     "type": "group_compare",
+     "question": "三种鸢尾花的萼片长度 sepal_length 是否存在显著差异？",
+     "test": "Welch ANOVA（方差不齐）",
+     "n": 150,
+     "statistic": 138.9083,
+     "df": [
+      2,
+      92.21
+     ],
+     "p_value": 0.0,
+     "effect_size": {
+      "name": "eta²",
+      "value": 0.6187,
+      "ci_95": [
+       0.5383,
+       0.6986
+      ]
+     }
+    },
+    {
+     "qid": "Q2",
+     "type": "correlation",
+     "question": "花瓣长度 petal_length 与花瓣宽度 petal_width 是否相关？",
+     "test": "Spearman 秩相关",
+     "n": 150,
+     "statistic": 0.936,
+     "p_value": 5.38365e-69,
+     "effect_size": {
+      "name": "Spearman rho",
+      "value": 0.936,
+      "ci_95": [
+       0.9125,
+       0.9501
+      ]
+     }
+    },
+    {
+     "qid": "Q3",
+     "type": "describe",
+     "question": "四个形态指标（sepal_length, sepal_width, petal_length, petal_width）的描述统计。",
+     "variables": {
+      "sepal_length": {
+       "n": 150,
+       "mean": 5.8433,
+       "sd": 0.8281,
+       "median": 5.8
+      },
+      "sepal_width": {
+       "n": 150,
+       "mean": 3.054,
+       "sd": 0.4336,
+       "median": 3.0
+      },
+      "petal_length": {
+       "n": 150,
+       "mean": 3.7587,
+       "sd": 1.7644,
+       "median": 4.35
+      },
+      "petal_width": {
+       "n": 150,
+       "mean": 1.1987,
+       "sd": 0.7632,
+       "median": 1.3
+      }
+     }
+    }
+   ],
+   "figures": 3,
+   "figures_why_all": true,
+   "report_chars": 3538,
+   "gain": {
+    "evidence_completeness": {
+     "baseline": 0.3,
+     "skill": 0.95,
+     "direction": "越高越好"
+    },
+    "assumptions_tested_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "effect_size_and_ci_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "cleaning_steps_logged": {
+     "baseline": 0,
+     "skill": 3,
+     "direction": "越高越好"
+    },
+    "cleaning_counted_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "report_numbers_count": {
+     "baseline": 0,
+     "skill": 8,
+     "direction": "越高越好"
+    },
+    "report_numbers_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "figure_coverage": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "figure_why_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "evidence_files_present": {
+     "baseline": 0,
+     "skill": 3,
+     "direction": "3"
+    },
+    "contract_fields_filled": {
+     "baseline": 0,
+     "skill": 9,
+     "direction": "越全越好"
+    },
+    "human_fix_items": {
+     "baseline": 17,
+     "skill": 2,
+     "direction": "越低越好"
+    },
+    "e2e_stage_elapsed_s": {
+     "baseline": null,
+     "skill": 7.61,
+     "direction": "记录"
+    }
+   },
+   "limitations": [
+    "契约字段 unknown_custom_field 未找到对应产物，已置 null"
+   ]
+  },
+  {
+   "id": "wine_public",
+   "case_id": "local-wine-002",
+   "input": "公开 UCI Wine（178 行干净表 + 181 行含哨兵/备注脏表）+ 字典 + case.json 结构化问题（3 个，含回归）",
+   "status": "success",
+   "n_results": 3,
+   "pipeline_state": {
+    "import": "complete",
+    "align": "complete",
+    "clean": "complete",
+    "analyze": "complete",
+    "visualize": "complete",
+    "report": "complete"
+   },
+   "selfcheck": {
+    "passed": true,
+    "failures": [],
+    "warnings": [],
+    "summary": {
+     "results": 3,
+     "stat_questions": 3,
+     "figures": 3,
+     "contract_fields": 7,
+     "stages_complete": true
+    }
+   },
+   "contract": {
+    "analysis_report": {
+     "filled": true,
+     "source": "artifacts.report_path"
+    },
+    "cleaned_data": {
+     "filled": true,
+     "source": "result.cleaned_data"
+    },
+    "results": {
+     "filled": true,
+     "source": "result.results"
+    },
+    "figures": {
+     "filled": true,
+     "source": "result.figures"
+    },
+    "assumptions": {
+     "filled": true,
+     "source": "result.assumptions"
+    },
+    "quality_checks": {
+     "filled": true,
+     "source": "out/quality_checks.json"
+    },
+    "reproducibility": {
+     "filled": true,
+     "source": "result.reproducibility"
+    }
+   },
+   "cleaning": {
+    "wine.csv": {
+     "n_before": 178,
+     "n_after": 178,
+     "steps": [
+      "missing_to_NA",
+      "drop_duplicates",
+      "outlier_iqr"
+     ]
+    },
+    "wine_dirty.csv": {
+     "n_before": 181,
+     "n_after": 181,
+     "steps": [
+      "missing_to_NA",
+      "duplicates_kept",
+      "outlier_iqr"
+     ]
+    }
+   },
+   "results_digest": [
+    {
+     "qid": "Q1",
+     "type": "group_compare",
+     "question": "不同品种 class 的酒精度 alcohol 是否有差异",
+     "test": "单因素 ANOVA",
+     "n": 178,
+     "statistic": 135.0776,
+     "df": [
+      2,
+      175
+     ],
+     "p_value": 3.3195e-36,
+     "effect_size": {
+      "name": "eta²",
+      "value": 0.6069,
+      "ci_95": [
+       0.528,
+       0.6857
+      ]
+     }
+    },
+    {
+     "qid": "Q2",
+     "type": "regression",
+     "question": "flavanoids 与 total_phenols 对 od280_od315 的线性回归",
+     "test": "OLS 多元线性回归",
+     "n": 178,
+     "statistic": 143.4682,
+     "df": [
+      2,
+      175
+     ],
+     "p_value": 1.30281e-37,
+     "effect_size": {
+      "name": "R²",
+      "value": 0.6212,
+      "ci_95": null
+     },
+     "r2": 0.6212,
+     "adj_r2": 0.6168,
+     "coefficients": [
+      {
+       "term": "(Intercept)",
+       "b": 1.3722,
+       "se": 0.1462,
+       "t": 9.3875,
+       "p_value": 3.26797e-17,
+       "ci_95": [
+        1.0837,
+        1.6607
+       ],
+       "significant": true
+      },
+      {
+       "term": "flavanoids",
+       "b": 0.5124,
+       "se": 0.0658,
+       "t": 7.7859,
+       "p_value": 5.82089e-13,
+       "ci_95": [
+        0.3825,
+        0.6423
+       ],
+       "significant": true
+      },
+      {
+       "term": "total_phenols",
+       "b": 0.087,
+       "se": 0.105,
+       "t": 0.8285,
+       "p_value": 0.40854,
+       "ci_95": [
+        -0.1203,
+        0.2943
+       ],
+       "significant": false
+      }
+     ]
+    },
+    {
+     "qid": "Q3",
+     "type": "correlation",
+     "question": "alcohol 与 color_intensity 的相关性",
+     "test": "Spearman 秩相关",
+     "n": 178,
+     "statistic": 0.6354,
+     "p_value": 1.61715e-21,
+     "effect_size": {
+      "name": "Spearman rho",
+      "value": 0.6354,
+      "ci_95": [
+       0.5301,
+       0.7091
+      ]
+     }
+    }
+   ],
+   "figures": 3,
+   "figures_why_all": true,
+   "report_chars": 4511,
+   "gain": {
+    "evidence_completeness": {
+     "baseline": 0.267,
+     "skill": 0.967,
+     "direction": "越高越好"
+    },
+    "assumptions_tested_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "effect_size_and_ci_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "cleaning_steps_logged": {
+     "baseline": 0,
+     "skill": 6,
+     "direction": "越高越好"
+    },
+    "cleaning_counted_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "report_numbers_count": {
+     "baseline": 0,
+     "skill": 12,
+     "direction": "越高越好"
+    },
+    "report_numbers_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "figure_coverage": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "figure_why_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "evidence_files_present": {
+     "baseline": 0,
+     "skill": 3,
+     "direction": "3"
+    },
+    "contract_fields_filled": {
+     "baseline": 0,
+     "skill": 7,
+     "direction": "越全越好"
+    },
+    "human_fix_items": {
+     "baseline": 25,
+     "skill": 1,
+     "direction": "越低越好"
+    },
+    "e2e_stage_elapsed_s": {
+     "baseline": null,
+     "skill": 7.47,
+     "direction": "记录"
+    }
+   },
+   "limitations": []
+  },
+  {
+   "id": "concrete_plus_dirty_plus_sqlite",
+   "case_id": "local-concrete-003",
+   "input": "公开 UCI Concrete（1030 行）+ 合成混合类型脏表（哨兵 -999/非数字 token/缺失/重复）+ 空表 + GBK 表 + SQLite 两表 + list[dict] 契约（含 1 个不可映射字段）",
+   "status": "success",
+   "n_results": 6,
+   "pipeline_state": {
+    "import": "complete",
+    "align": "complete",
+    "clean": "complete",
+    "analyze": "complete",
+    "visualize": "complete",
+    "report": "complete"
+   },
+   "selfcheck": {
+    "passed": true,
+    "failures": [],
+    "warnings": [
+     "output_contract 字段为 null: zzz_unrelated_field（未自动映射到产物，见 contract_map.json；可手工在 result.json 补或确认该字段可空）"
+    ],
+    "summary": {
+     "results": 6,
+     "stat_questions": 3,
+     "figures": 6,
+     "contract_fields": 11,
+     "stages_complete": true
+    }
+   },
+   "contract": {
+    "cleaned_tables": {
+     "filled": true,
+     "source": "result.cleaned_tables"
+    },
+    "dirty_cleaning_log": {
+     "filled": true,
+     "source": "result.dirty_cleaning_log"
+    },
+    "statistical_results": {
+     "filled": true,
+     "source": "result.statistical_results"
+    },
+    "regression_results": {
+     "filled": true,
+     "source": "result.regression_results"
+    },
+    "sql_query_results": {
+     "filled": true,
+     "source": "result.sql_query_results"
+    },
+    "figures": {
+     "filled": true,
+     "source": "result.figures"
+    },
+    "quality_checks": {
+     "filled": true,
+     "source": "out/quality_checks.json"
+    },
+    "reproducibility": {
+     "filled": true,
+     "source": "result.reproducibility"
+    },
+    "report": {
+     "filled": true,
+     "source": "artifacts.report_path"
+    },
+    "data_dictionary": {
+     "filled": true,
+     "source": "result.data_dictionary"
+    },
+    "zzz_unrelated_field": {
+     "filled": false,
+     "source": null
+    }
+   },
+   "cleaning": {
+    "concrete.csv": {
+     "n_before": 1030,
+     "n_after": 1030,
+     "steps": [
+      "missing_to_NA",
+      "duplicates_kept",
+      "outlier_iqr"
+     ]
+    },
+    "dirty_mixed.csv": {
+     "n_before": 65,
+     "n_after": 65,
+     "steps": [
+      "missing_to_NA",
+      "missing_to_NA",
+      "coerce_to_numeric",
+      "duplicates_kept",
+      "outlier_iqr"
+     ]
+    },
+    "empty_table.csv": {
+     "n_before": 0,
+     "n_after": 0,
+     "steps": [
+      "missing_to_NA",
+      "drop_duplicates",
+      "outlier_iqr"
+     ]
+    },
+    "gbk_table.csv": {
+     "n_before": 5,
+     "n_after": 5,
+     "steps": [
+      "missing_to_NA",
+      "drop_duplicates",
+      "outlier_iqr"
+     ]
+    },
+    "results.db::batches": {
+     "n_before": 4,
+     "n_after": 4,
+     "steps": [
+      "missing_to_NA",
+      "drop_duplicates",
+      "outlier_iqr"
+     ]
+    },
+    "results.db::process": {
+     "n_before": 4,
+     "n_after": 4,
+     "steps": [
+      "missing_to_NA",
+      "drop_duplicates",
+      "outlier_iqr"
+     ]
+    }
+   },
+   "results_digest": [
+    {
+     "qid": "Q1",
+     "type": "group_compare",
+     "question": "dirty 数据中不同 group 的 value 是否有差异",
+     "test": "Kruskal-Wallis 检验（非参数）",
+     "n": 61,
+     "statistic": 28.4954,
+     "df": [
+      2
+     ],
+     "p_value": 6.491e-07,
+     "effect_size": {
+      "name": "epsilon²",
+      "value": 0.4568,
+      "ci_95": [
+       0.2994,
+       0.6207
+      ]
+     }
+    },
+    {
+     "qid": "Q2",
+     "type": "regression",
+     "question": "cement/water/age 对 strength 的线性回归",
+     "test": "OLS 多元线性回归",
+     "n": 1030,
+     "statistic": 281.9338,
+     "df": [
+      3,
+      1026
+     ],
+     "p_value": 1.92836e-133,
+     "effect_size": {
+      "name": "R²",
+      "value": 0.4519,
+      "ci_95": null
+     },
+     "r2": 0.4519,
+     "adj_r2": 0.4503,
+     "coefficients": [
+      {
+       "term": "(Intercept)",
+       "b": 63.0909,
+       "se": 3.6462,
+       "t": 17.3032,
+       "p_value": 4.70162e-59,
+       "ci_95": [
+        55.936,
+        70.2457
+       ],
+       "significant": true
+      },
+      {
+       "term": "cement",
+       "b": 0.0697,
+       "se": 0.0037,
+       "t": 18.6838,
+       "p_value": 2.80804e-67,
+       "ci_95": [
+        0.0624,
+        0.077
+       ],
+       "significant": true
+      },
+      {
+       "term": "water",
+       "b": -0.2843,
+       "se": 0.0189,
+       "t": -15.0169,
+       "p_value": 3.1759e-46,
+       "ci_95": [
+        -0.3215,
+        -0.2472
+       ],
+       "significant": true
+      },
+      {
+       "term": "age",
+       "b": 0.1042,
+       "se": 0.0064,
+       "t": 16.2804,
+       "p_value": 3.49168e-53,
+       "ci_95": [
+        0.0916,
+        0.1168
+       ],
+       "significant": true
+      }
+     ]
+    },
+    {
+     "qid": "Q3",
+     "type": "sql_query",
+     "question": "各产线平均收率与缺陷数",
+     "database": "results.db",
+     "columns": [
+      "line",
+      "n",
+      "mean_yield",
+      "defects"
+     ],
+     "n_rows": 2,
+     "rows_preview": [
+      [
+       "L1",
+       2,
+       88.2,
+       9
+      ],
+      [
+       "L2",
+       2,
+       92.1,
+       3
+      ]
+     ]
+    },
+    {
+     "qid": "Q4",
+     "type": "sql_query",
+     "question": "批次工艺温度与收率联表",
+     "database": "results.db",
+     "columns": [
+      "batch_id",
+      "yield_pct",
+      "temp_c",
+      "pressure_kpa"
+     ],
+     "n_rows": 4,
+     "rows_preview": [
+      [
+       1,
+       88.5,
+       180,
+       300
+      ],
+      [
+       2,
+       91.2,
+       190,
+       310
+      ],
+      [
+       3,
+       87.9,
+       200,
+       320
+      ],
+      [
+       4,
+       93.0,
+       210,
+       330
+      ]
+     ]
+    },
+    {
+     "qid": "Q5",
+     "type": "correlation",
+     "question": "批次收率与缺陷数关联",
+     "test": "Pearson 相关",
+     "n": 4,
+     "statistic": -0.9891,
+     "p_value": 0.010906,
+     "effect_size": {
+      "name": "Pearson r",
+      "value": -0.9891,
+      "ci_95": [
+       -0.9998,
+       -0.567
+      ]
+     }
+    },
+    {
+     "qid": "Q6",
+     "type": "describe",
+     "question": "dirty 数据数值变量描述统计",
+     "variables": {
+      "value": {
+       "n": 62,
+       "mean": 10.9269,
+       "sd": 1.8347,
+       "median": 11.2675
+      },
+      "age": {
+       "n": 64,
+       "mean": 22.6406,
+       "sd": 17.0893,
+       "median": 14.0
+      },
+      "const_col": {
+       "n": 65,
+       "mean": 7.0,
+       "sd": 0.0,
+       "median": 7.0
+      }
+     }
+    }
+   ],
+   "figures": 6,
+   "figures_why_all": true,
+   "report_chars": 7321,
+   "gain": {
+    "evidence_completeness": {
+     "baseline": 0.2,
+     "skill": 0.967,
+     "direction": "越高越好"
+    },
+    "assumptions_tested_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "effect_size_and_ci_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "cleaning_steps_logged": {
+     "baseline": 0,
+     "skill": 20,
+     "direction": "越高越好"
+    },
+    "cleaning_counted_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "report_numbers_count": {
+     "baseline": 0,
+     "skill": 12,
+     "direction": "越高越好"
+    },
+    "report_numbers_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "figure_coverage": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "figure_why_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "evidence_files_present": {
+     "baseline": 0,
+     "skill": 3,
+     "direction": "3"
+    },
+    "contract_fields_filled": {
+     "baseline": 0,
+     "skill": 10,
+     "direction": "越全越好"
+    },
+    "human_fix_items": {
+     "baseline": 11,
+     "skill": 2,
+     "direction": "越低越好"
+    },
+    "e2e_stage_elapsed_s": {
+     "baseline": null,
+     "skill": 7.97,
+     "direction": "记录"
+    }
+   },
+   "limitations": [
+    "契约字段 zzz_unrelated_field 未找到对应产物，已置 null"
+   ]
+  },
+  {
+   "id": "concrete_raw_xls",
+   "case_id": "local-xls-004",
+   "input": "公开 UCI Concrete 原始 .xls（列名含尾部空格/双空格/单位符号，无清洗预转换）+ 中文任务文本（回归/描述/相关）",
+   "status": "success",
+   "n_results": 3,
+   "pipeline_state": {
+    "import": "complete",
+    "align": "complete",
+    "clean": "complete",
+    "analyze": "complete",
+    "visualize": "complete",
+    "report": "complete"
+   },
+   "selfcheck": {
+    "passed": true,
+    "failures": [],
+    "warnings": [],
+    "summary": {
+     "results": 3,
+     "stat_questions": 2,
+     "figures": 3,
+     "contract_fields": 6,
+     "stages_complete": true
+    }
+   },
+   "contract": {
+    "cleaned_data": {
+     "filled": true,
+     "source": "result.cleaned_data"
+    },
+    "regression_results": {
+     "filled": true,
+     "source": "result.regression_results"
+    },
+    "results": {
+     "filled": true,
+     "source": "result.results"
+    },
+    "figures": {
+     "filled": true,
+     "source": "result.figures"
+    },
+    "report": {
+     "filled": true,
+     "source": "artifacts.report_path"
+    },
+    "quality_checks": {
+     "filled": true,
+     "source": "out/quality_checks.json"
+    }
+   },
+   "cleaning": {
+    "Concrete_Data.xls": {
+     "n_before": 1030,
+     "n_after": 1030,
+     "steps": [
+      "rename_columns",
+      "missing_to_NA",
+      "duplicates_kept",
+      "outlier_iqr"
+     ]
+    }
+   },
+   "results_digest": [
+    {
+     "qid": "Q1",
+     "type": "regression",
+     "question": "请分析：1. 水泥含量对混凝土抗压强度的影响（线性回归）；",
+     "test": "OLS 多元线性回归",
+     "n": 1030,
+     "statistic": 254.5102,
+     "df": [
+      2,
+      1027
+     ],
+     "p_value": 1.68484e-90,
+     "effect_size": {
+      "name": "R²",
+      "value": 0.3314,
+      "ci_95": null
+     },
+     "r2": 0.3314,
+     "adj_r2": 0.3301,
+     "coefficients": [
+      {
+       "term": "(Intercept)",
+       "b": 11.0087,
+       "se": 1.2421,
+       "t": 8.863,
+       "p_value": 3.37369e-18,
+       "ci_95": [
+        8.5714,
+        13.4461
+       ],
+       "significant": true
+      },
+      {
+       "term": "Cement (component 1)(kg in a m^3 mixture)",
+       "b": 0.0758,
+       "se": 0.0041,
+       "t": 18.5171,
+       "p_value": 2.81701e-66,
+       "ci_95": [
+        0.0677,
+        0.0838
+       ],
+       "significant": true
+      },
+      {
+       "term": "Age (day)",
+       "b": 0.0767,
+       "se": 0.0068,
+       "t": 11.3286,
+       "p_value": 4.07756e-28,
+       "ci_95": [
+        0.0634,
+        0.09
+       ],
+       "significant": true
+      }
+     ]
+    },
+    {
+     "qid": "Q2",
+     "type": "describe",
+     "question": "描述统计各数值变量；",
+     "variables": {
+      "Cement (component 1)(kg in a m^3 mixture)": {
+       "n": 1030,
+       "mean": 281.1656,
+       "sd": 104.5071,
+       "median": 272.9
+      },
+      "Blast Furnace Slag (component 2)(kg in a m^3 mixture)": {
+       "n": 1030,
+       "mean": 73.8955,
+       "sd": 86.2791,
+       "median": 22.0
+      },
+      "Fly Ash (component 3)(kg in a m^3 mixture)": {
+       "n": 1030,
+       "mean": 54.1871,
+       "sd": 63.9965,
+       "median": 0.0
+      },
+      "Water (component 4)(kg in a m^3 mixture)": {
+       "n": 1030,
+       "mean": 181.5664,
+       "sd": 21.3556,
+       "median": 185.0
+      },
+      "Superplasticizer (component 5)(kg in a m^3 mixture)": {
+       "n": 1030,
+       "mean": 6.2031,
+       "sd": 5.9735,
+       "median": 6.35
+      },
+      "Coarse Aggregate (component 6)(kg in a m^3 mixture)": {
+       "n": 1030,
+       "mean": 972.9186,
+       "sd": 77.7538,
+       "median": 968.0
+      }
+     }
+    },
+    {
+     "qid": "Q3",
+     "type": "correlation",
+     "question": "抗压强度与养护龄期是否相关。",
+     "test": "Spearman 秩相关",
+     "n": 1030,
+     "statistic": 0.596,
+     "p_value": 4.47382e-100,
+     "effect_size": {
+      "name": "Spearman rho",
+      "value": 0.596,
+      "ci_95": [
+       0.5543,
+       0.6338
+      ]
+     }
+    }
+   ],
+   "figures": 3,
+   "figures_why_all": true,
+   "report_chars": 5863,
+   "gain": {
+    "evidence_completeness": {
+     "baseline": 0.0,
+     "skill": 0.95,
+     "direction": "越高越好"
+    },
+    "assumptions_tested_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "effect_size_and_ci_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "cleaning_steps_logged": {
+     "baseline": 0,
+     "skill": 4,
+     "direction": "越高越好"
+    },
+    "cleaning_counted_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "report_numbers_count": {
+     "baseline": 0,
+     "skill": 8,
+     "direction": "越高越好"
+    },
+    "report_numbers_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "figure_coverage": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "figure_why_rate": {
+     "baseline": 0.0,
+     "skill": 1.0,
+     "direction": "越高越好"
+    },
+    "evidence_files_present": {
+     "baseline": 0,
+     "skill": 3,
+     "direction": "3"
+    },
+    "contract_fields_filled": {
+     "baseline": 0,
+     "skill": 6,
+     "direction": "越全越好"
+    },
+    "human_fix_items": {
+     "baseline": 3,
+     "skill": 1,
+     "direction": "越低越好"
+    },
+    "e2e_stage_elapsed_s": {
+     "baseline": null,
+     "skill": 9.58,
+     "direction": "记录"
+    }
+   },
+   "limitations": []
+  }
+ ]
+}
