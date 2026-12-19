@@ -25,3 +25,7 @@
 | D19 | 多表场景 make_plan 跨表错配列（Q1 取到别表 cement；回归多选无关列） | 计划候选只用全表并集，group_compare outcome 默认第一个数值列；回归 xs 追加全部数值列 | `choose_table` 表打分+表内选列；group_compare 优先文本提到且非分组列；回归 xs 仅用提到的列，无提到才回退表内数值列 |
 | D20 | 文本 `SQL 查询…` 问句被 make_plan 丢弃（需人工补 SQL） | 无 SQL 草稿能力 | 新增 `sql_tables_meta`/`sql_draft`：扫库表结构，识别分组列与平均/合计/最大/最小/计数聚合，生成只读 SELECT 草稿；计数型列同时给 SUM 与 AVG |
 | D21 | dry-run 列校验是并集、假阳性（多表/记错表才在 pipeline 暴露）；文档缺 `table`/`qid` | 校验未限定表；文档未说明 | dry-run 按 `question.table` 校列并提示多表表名；模板/SKILL 补 `table` 与 `qid` |
+| D22 | `clean.py` 给出对账表时抛 `NameError: json` | 脚本只用 common.write_json，未 import json | 补 `import json`；复测四夹具与 toy 全 PASS |
+| D23 | 结果溯源 `clean_file` 写成本机 work 绝对路径 | 直接用了 clean_log 的路径 | 改为交付相对路径 `clean/<文件>.csv` |
+| D24 | 契约里故意不存在的自定义字段会让独立复核 FAIL | 审计把“未知契约字段”按 fail 处理，与闸门 warn 口径不一致 | 改为 warn（仍如实记入 verification.json/limits），不影响 passed |
+| D25 | 渲染图只有 PNG，评审/排版无法检视文本 | 只 savefig(png) | 同步输出 SVG；figure_index 加 svg/caption，写 figure_captions.md |
