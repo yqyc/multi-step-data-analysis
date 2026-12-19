@@ -11,7 +11,7 @@
   compare BASE.json SKILL.json -o OUT.json --md OUT.md
       并排对照表。
 
-用法见 BASELINE_REPORT.md。
+用法：baseline / metrics / compare 三段；自写朴素对照，仅供诊断（非官方基础 Agent 对照）。
 """
 import argparse
 import json
