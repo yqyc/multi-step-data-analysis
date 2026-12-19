@@ -361,6 +361,6 @@ def finalize(out_dir, work_dir, case):
     _save(os.path.join(out_dir, "manifest.json"), {
         "case_id": result.get("case_id"), "status": result.get("status"),
         "artifacts": arts["artifacts"], "contract_fields": contract_fields(case),
-        "generated_by": "multi-step-data-analysis v2.0",
+        "generated_by": "multi-step-data-analysis v3.0",
     })
     return result
