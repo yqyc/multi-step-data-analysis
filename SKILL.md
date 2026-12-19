@@ -1,88 +1,68 @@
 ---
 name: multi-step-data-analysis
-description: "多步骤数据分析编排 Skill：六段流水线 import→align→clean→analyze→visualize→report。读数据字典与 CSV/TSV/XLSX/SQLite → 字段规整与单位 → 有痕清洗（缺失/异常/重复）→ 假设检验驱动的统计、回归与 SQL 只读查询（效应量+95%CI+Holm+敏感性）→ 选型作图 → 报告数字回填 → output_contract 字段自动映射到真实产物。每步写状态/证据（pipeline_state / run_manifest / run_ledger），可 dry-run、可 --resume 续跑。触发词：多步骤分析、数据分析报告、流水线、清洗、统计、回归、SQL 查询、画图、可复现。"
+description: "多步骤科研数据分析 Skill：一条命令从 /input 的 CSV/TSV/XLSX/XLS/SQLite + 数据字典/任务说明跑到 /app/output 的清洗表、统计/回归/只读 SQL 查询、图表、报告与可复算证据（state/manifest/ledger）。自动做字段规整、缺失/哨兵/类型清洗、前提检验、效应量+95%CI、Holm 校正、敏感性分析，并把 case.json 的 output_contract 字段映射到真实产物。触发：多步骤数据分析、科研数据清洗统计、生成分析报告、回归、SQL 查询、图表、可复现结果。"
 ---
 
-# 多步骤数据分析编排（import → align → clean → analyze → visualize → report）
+# 多步骤数据分析（import → align → clean → analyze → visualize → report）
 
 ## When to Use
-/input 给了若干表格或 SQLite 表 + 数据字典 + 一个或几个科研问题（组间差异 / 配对 / 相关 / 分类关联 / 回归 / 描述统计 / 数据库查询），要把**从原始表到可交回的报告**整条链一次做完、每一步可复核时。
+`/input` 下有表格（`.csv/.tsv/.xlsx/.xls`）或 SQLite（`.sqlite/.db`）+ 任务说明（`task.md` / `case.json`）+ 可选数据字典，需要把原始表变成**可复核的分析结果**：清洗留痕、分组比较/相关/回归/描述/卡方/配对/只读 SQL 查询、图表、带数字来源的报告、质量闸门。
 
-不适用：没有数据文件；只要求口头结论不要产物；本 Skill 未覆盖的方法（生存分析、混合模型、时间序列、多分类/机器学习建模）——在 `limits` 写明，不硬算。
+不适用（写进 `limits`，不要硬算）：没有数据文件；只要求口头结论不落盘；生存分析、混合模型、时间序列、机器学习建模等未覆盖方法。
 
-## 流程（每步：命令 → 产物 → 退出条件）
+## 最快且推荐：一条命令
+```bash
+python3 /skills/weekly-skill/scripts/run_all.py \
+  --input /input --work /app/work --out /app/output --case /input/case.json
+```
+它会依次：`profile`（读表/字典）→ `make_plan`（零模型请求从题面+真实列名起草计划）→ `dry-run`（不过则自动移除坏问题）→ `run_pipeline`（六段+finalize）→ `selfcheck`（闸门）。无论成功/部分成功，只要输入可读，结束时**一定存在**：
+- `/app/output/result.json`（`case_id`、`status`、`results[]`、`limits/limitations`、`uncertainty`、契约字段、`artifacts`、`run_summary`）
+- `/app/output/report.md`、`figures/*.png`（如已出图）、`quality_checks.json`、`contract_map.json`、`evidence/`（state/manifest/ledger 等）、`clean/*.csv`、`code/*.py`
 
-| # | 做什么 | 命令 | 产物 | 退出条件 |
-|---|---|---|---|---|
-| 0 | 记时间 | `date +%s > /app/work/start_time` | — | 文件在 |
-| 1 | 概览 | `python3 scripts/profile.py --input /input --out /app/work/profile.json` | `profile.json`（列/类型/缺失/候选分组列/字典） | 打印 `OK:`；先读 task.md、case.json、字典 |
-| 1b | 写计划 | `python3 scripts/make_plan.py --input /input --profile /app/work/profile.json --out /app/work/analysis_plan.json` 生成**草稿**，再读草稿与 profile 核对/修改（问题类型、列名、outcome/group/x/y/xs/sql）；改完把 `"draft": true` 改为 `false` | `analysis_plan.json` | 每个问题字段齐全且列名真实存在（也可完全手写，格式见 `templates/analysis_plan.md`） |
-| 2 | 预检 | `python3 scripts/run_pipeline.py --plan /app/work/analysis_plan.json --input /input --work /app/work --out /app/output --case /input/case.json --dry-run` | 终端 `DRY-RUN PASS` | PASS（否则按报错改 plan：列名/type/缺字段） |
-| 3 | 六段流水线 | `python3 scripts/run_pipeline.py --plan /app/work/analysis_plan.json --input /input --work /app/work --out /app/output --case /input/case.json` | `work/pipeline_state.json`、`run_manifest.json`、`run_ledger.jsonl`、`clean_log.json`；`out/result.json`（+ 契约字段映射）、`stats.json`、`report.md`、`report_numbers.json`、`figure_index.json`、`figures/*.png`、`clean/*.csv`、`code/*.py`、`evidence/*`、`query_results*`、`contract_map.json` | 输出 `PIPELINE success`（六段全 complete 且每个问题成功）。退出码 1 + `PIPELINE partial`：已有产物仍会交付，但看 `result.json` 的 `limits`/`results[].error` 修 plan 后 `--resume`；partial 不能过闸门，不算交付完成 |
-| 4 | 闸门 | `python3 scripts/selfcheck.py --out /app/output --case /input/case.json --work /app/work` | `out/quality_checks.json` | 终端 `PASS` 才可交付 |
-| 4b |（可选）增益度量 | `python3 scripts/gain_report.py metrics --out /app/output --work /app/work -o /app/output/gain.json` | `gain.json` | 写出证据完整度/前提检验率/清洗留痕/报告回填/图表理由/契约填充/人工修补项/耗时 |
-| 5 | 排错续跑 | 看 `work/pipeline_state.json` 的 `stages.<名>.status/reason` → 修 plan → `run_pipeline.py ... --resume`（只补跑未完成/stale 的段；`--only <stage>` 单段调试） | — | 回第 3 步 |
-| 6 | 时间不够 | `python3 scripts/tick.py --budget 900 --ratio 0.8` 退出 1 时停：保证 `out/result.json + report.md + figures` 已存在（`status=partial` + 写清 `limits`/`uncertainty`） | — | 交已有产物（`run_pipeline` 在 partial 时也会把 clean/evidence/code 拷进 out） |
+退出码 0 表示 `result.json` 已产出；看 `result.json.status`（`success` / `partial` / `failed`）判断质量，不要只看退出码。
 
-## 六段与产物
+## 何时需要再动一下（按题面微调）
+1. **题面更细 / 需要改计划**：先看 `/app/work/analysis_plan.json` 与 `profile.json`（列名、类型、缺失、候选分组列）。编辑计划后重跑同一条 `run_all.py` 命令即可；已有 `work/analysis_plan.json` 会被优先采用。
+   计划格式见 `templates/analysis_plan.md`（7 种 `type`：`group_compare` / `paired_compare` / `correlation` / `categorical_assoc` / `describe` / `regression` / `sql_query`）。多表时问题可写 `table` 指定表（如 `"concrete.csv"` 或 `"results.db::batches"`）；`result.json.results[]` 里问题编号字段名是 `qid`。
+2. **题面提到数据库 / SQL / 表连接**：先看 schema 再写 SQL——
+   ```bash
+   python3 /skills/weekly-skill/scripts/db_schema.py --input /input --out /app/work/db_schema.json
+   ```
+   按输出把问题追加进 `analysis_plan.json.questions`，`type: "sql_query"`，`sql` 只写**单条** `SELECT` / `WITH` / `PRAGMA` / `EXPLAIN`（写操作/多语句会被拒），可选 `database` 指定库文件（默认自动找唯一的 `.sqlite/.db`）。再重跑 `run_all.py`。
+3. **需要看失败细节**：`work/pipeline_state.json` 每段 `status/reason`；`out/result.json` 的 `limits` 与 `results[].error`；修 plan 后重跑 `run_all.py`（或 `run_pipeline.py ... --resume` 只补未完成段）。
+4. **时间紧 / 想先保底**：`run_all.py` 先写已有产物；`scripts/tick.py --budget 900 --ratio 0.8` 可用于提醒。
 
-| 段 | 脚本 | 读 | 写 |
-|---|---|---|---|
-| import | `profile.py` | `/input` 数据文件 + 字典 | `work/profile.json`、`work/field_map.json` |
-| align | （编排器内） | profile + 字典 | `work/field_alignment.json`（字段名规整、字典单位、字典覆盖） |
-| clean | `clean.py` | plan + input | `work/clean/*.csv`、`work/clean_log.json`（每步影响数量） |
-| analyze | `analyze.py` | plan + clean + `/input`（SQL） | `out/result.json`、`stats.json`、`query_results.json`（SQL 查询 + CSV） |
-| visualize | `viz.py` | result + clean | `out/figures/*.png`、`figure_index.json`（图型 + 理由） |
-| report | `report.py` | 以上全部 | `out/report.md`、`report_numbers.json`（数字回填账本） |
-| finalize | `run_pipeline.py`（自动，末尾） | 全部 | 复制 `out/clean/`、`out/code/`、`out/evidence/`；按 `output_contract` 映射字段并写 `out/contract_map.json`、`out/manifest.json` |
+## 输出契约
+`result.json` 顶层按 `case.json` 的 `output_contract` 逐字段填真实内容（清洗表 / 统计 / 回归 / SQL 查询 / 效应量 / 区间 / 前提 / 解释 / 摘要 / 图 / 图索引 / 报告 / 代码 / 质量检查 / 限制 / 不确定性 / 清洗日志 / 字段字典 / 字段对齐 / 流水线 / 可复现 / 输入快照 / 产物清单）。映射记录在 `contract_map.json`，文件名无关（按语义关键词解析）；真没有对应产物才置 `null` 并在 `limits` 写明。不要手填假字段。
 
-## 问题类型（`templates/analysis_plan.md` 有完整示例）
+## 硬规则（脚本强制）
+1. 每段写 `pipeline_state.json` / `run_manifest.json`（输入与脚本 sha256、版本）/ `run_ledger.jsonl`；失败标 `failed` + reason，下游标 `skipped`/`stale`；**不许假装跑完**。
+2. 输入或计划变了，`--resume` 会把受影响段标 `stale` 并重跑。
+3. 统计：Shapiro-Wilk + Levene 先验 → 选检验（t/Welch/Mann-Whitney/ANOVA/Welch ANOVA/Kruskal-Wallis 等）→ 效应量 + 95% CI → 两两 Holm → 敏感性（换相反家族检验）。回归：OLS 的 R²/调整 R²/F(df1,df2)/系数 b/SE/t/p/95%CI/标准化 β/VIF/Durbin-Watson/残差 Shapiro/RMSE/MAE/敏感性。
+4. 报告数字只来自 `result.json`；`report_numbers.json` 是回填账本，`selfcheck` 检查 p 值可在 `report.md` 找到。
+5. 不静默改数据：缺失码（含 -999 等数值哨兵）→NA、类型不符列强制数值化并记 NA、去重、异常值（IQR 默认只标记）、单位换算都写进 `cleaning` 与 `changes`。**默认只记录不删重复**（只有计划显式 `drop_duplicates:true` / `dedupe_subset` 才删；列数≤3 或重复占比>30% 时仍只记录）；`missing_action` 默认 `keep`。
+6. SQL 只读：`sqlite3` 只读 URI 打开；拒绝写语句与多语句；报错进 `results[].error` 与 `limits`，不绕过限制。
+7. 做不到 / 数据不支持 → 写 `limits` 与 `status=partial/failed`，不编造；`selfcheck` 只放行 `status=success`（抽样对照见 `out/quality_checks.json`）。
 
-| type | 关键字段 | 产出 |
-|---|---|---|
-| `group_compare` | `outcome`, `group`, `groups?`, `unit?` | 各组描述 + 正态性/Levene → Student t / Welch t / Mann-Whitney / ANOVA / Welch ANOVA / Kruskal-Wallis + 效应量 + 95%CI + 两两 Holm + 敏感性 |
-| `paired_compare` | `columns: [c1, c2]` | 配对 t / Wilcoxon + 差值 CI + 效应量 |
-| `correlation` | `x`, `y` | Pearson（Fisher z CI）/ Spearman（bootstrap CI）+ 敏感性 |
-| `categorical_assoc` | `a`, `b` | 卡方 + Cramér's V + 期望频数<5 提示（2×2 附 Fisher） |
-| `describe` | `vars?` | n / 均值 / SD / 中位 / IQR / 极值 / 偏态 |
-| `regression` | `y`, `xs`（或 `x`） | OLS 一元/多元：R²、调整 R²、F(df1,df2)、系数 b/SE/t/p/95%CI/标准化 β、VIF、Durbin-Watson、残差 Shapiro、RMSE/MAE、敏感性（仅显著变量重拟合） |
-| `sql_query` | `sql`, `database?` | 只读单条 SELECT/WITH/PRAGMA/EXPLAIN（拒绝写操作/多语句）：列、行数、前 100 行预览、完整 CSV（`out/query_results/<QID>.csv`），写入 `result.query_results` 与报告 3b 节 |
-
-## 硬规则（脚本强制，别绕过）
-1. 每段都落盘 state/manifest/ledger；失败标 `failed` + `reason`，下游标 `skipped`（从未跑过）或 `stale`（旧产物不可信）——**不许假装跑完**。问题级失败（如 SQL 报错）会让 `result.status=partial`、流水线退出码 1、闸门 FAIL。
-2. 输入文件或 plan 的 sha256 变了 → `--resume` 会把受影响段标 `stale` 并重跑（`input_changed` / `plan_changed`）。
-3. 统计规范：Shapiro-Wilk + Levene 先验 → 选检验 → 效应量 + 95% CI → 事后 Holm → 敏感性（换相反家族检验）；回归必须报 R²/F/系数 CI/残差诊断，共线或秩不足→`limited` 而不是硬报。
-4. 报告里的数字只来自 `result.json`（`report_numbers.json` 是回填账本）；不手写数字；`selfcheck` 逐条检查统计/回归的 p 能在 report.md 找到。
-5. 不静默改数据：缺失码（含 -999/-9999 数值哨兵）→NA、类型不符列（文本里 ≥80% 可解析为数字且混有非数字 token）→数值并把非数字项记 NA、去重、异常值（IQR 默认只标记）、单位换算都进 `cleaning` 日志与 `changes`。**默认只记录不删重复**（`drop_duplicates:true` 或 `dedupe_subset` 才删；列数≤3 或重复占比>30% 即使 true 也只记录）。缺失处理 `missing_action`（`keep`/`drop_rows`/`impute_median`/`impute_mean`）默认 `keep`。
-6. `output_contract`：finalize 自动把每个字段映射到真实产物（清洗表 / 统计结果 / 回归 / 查询 / 图表 / 报告 / 代码 / 质量检查 / 证据 / 限制……），`out/contract_map.json` 记录来源；映射不到才置 `null` 并写 `limits`。不要手写假字段。
-7. SQL 只读：`sql_query` 返回 error 时按报错改 SQL 再 `--resume`；不要绕过只读限制。
-8. 没做/做不到 → 写 `limits`（`status=partial`），不编造；大部分字段已有默认（可用 `make_plan.py` 草稿），精修胜过从零手写。
-9. 闸门 `selfcheck` 只放行 `result.status=success`；`partial`/`failed` 即使六段跑完也 FAIL——必须修 plan 重跑（或把确实做不到的问题从 plan 移出并在报告/limits 注明原因）。
-
-## Common Rationalizations（别这么想）
-
-| 说法 | 现实 |
+## 排错速查
+| 现象 | 处理 |
 |---|---|
-| "数据看着干净，不用跑 profile" | 不跑就不知道列名/类型/缺失码/候选分组列；plan 写错 → dry-run 直接 FAIL |
-| "跳过 make_plan，凭 task 直接手写 plan" | make_plan 已把 case.json 的问题与真实列名对齐，省 token 也少错；草稿生成后仍要核对后再把 `draft` 改 false |
-| "回归不做了，写 limits 算了" | 本题固定案例涉及 Concrete 等回归型数据；`regression` 已支持 OLS（含系数 CI/VIF/残差诊断） |
-| "SQL 随便查，跑不通就跳" | `sql_query` 只读单条；写操作会被拒；查询错误会让闸门 FAIL，改 SQL 后 --resume |
-| "p<0.05 就够了" | 必须带 n、效应量、95% CI、前提检验；回归还要 R²/系数 CI/残差诊断 |
-| "某段失败，我手动补个数字" | 手写数字=编造；看 `reason` 改 plan 后 `--resume` |
-| "重复值肯定要删" | 真实科研表里完全重复的行常是真实重复观测（如 UCI Concrete 有 25 行）；clean 默认只记录不删，确认是录入重复才在 plan 设 `drop_duplicates:true` 或 `dedupe_subset` |
-| "契约字段先随便填个字符串" | `selfcheck` 检查契约字段是否有真实产物映射（`contract_map.json`）；空字段会 warn 并写 limits |
+| `dry-run` 报 `列不存在` | 看 `profile.json` 的真实列名（已做首尾空白规整），改 plan 或删该问题 |
+| `PIPELINE partial`，某问题 `failed` | 看 `results[]` 该问题 `error`/`status`（常见：SQL 写操作/语法错/缺表；分组列只有 1 类 → `limited`） |
+| 缺库/缺表/权限/空表 | 对应问题/阶段如实 `failed` 或 `limited`，其余问题照常交付，`limits` 写明 |
+| 重复/缺失/哨兵处理想改 | 改 plan 的 `cleaning`（`drop_duplicates`, `dedupe_subset`, `missing_action`, `outlier`）后重跑 |
+| `selfcheck FAIL` | 逐条看输出：契约 null、p 值未回填、图无 `why`、状态非 success 等，按提示修后重跑 |
+| 中文/GBK 编码列 | 读取自动尝试 utf-8 / utf-8-sig / gbk；清洗会记录编码与列名规整 |
 
 ## Red Flags
-- 没跑 `--dry-run` 就跑全链
-- `pipeline_state` 有 `failed`/`skipped` 却声称成功
-- `report.md` 的数字与 `result.json` 对不上（回填检查 FAIL）
-- 图没有 `figure_index.json` 里的 `why`
-- 忽略 Shapiro/Levene 直接报 t / ANOVA；回归没报残差诊断或共线
-- 声称 `contract` 字段满足却没有 `out/contract_map.json` 映射记录
+- 只看退出码 0 不看 `result.json.status` / `quality_checks.json`
+- `pipeline_state` 有 `failed`/`skipped` 还声称 success
+- `report.md` 数字与 `result.json` 不一致
+- 图没有 `figure_index.json` 里的 `chart` 与 `why`
+- 回归没报残差诊断/共线，或 SQL 绕过只读限制
 
 ## Verification（交付前 30 秒）
-1. `python3 scripts/selfcheck.py --out /app/output --case /input/case.json --work /app/work` → `PASS`
-2. `work/pipeline_state.json` 六段 `complete`；`run_manifest.json` 有各段 `input_files` sha256；`run_ledger.jsonl` ≥6 行
-3. `result.json`：`output_contract_fulfilled` 每项 `filled=true`（或 warning 有说明）；`cleaned_data`/`figures`/`report_path`/`code_files`/`evidence_files` 在；`query_results` 与 `results[].type=sql_query` 对应
-4. `report.md`：每问有 分组/前提/检验/统计量/df/p/效应量/CI/解读，回归有系数表，SQL 有查询与结果预览；数字可在 `result.json` 里逐项找到
-5. `out/quality_checks.json` 为 `passed=true`；`figure_index.json` 每张图有 `chart` 与 `why`
+```bash
+python3 /skills/weekly-skill/scripts/selfcheck.py --out /app/output --case /input/case.json --work /app/work
+```
+`PASS` + `result.json.status == "success"`；`work/pipeline_state.json` 六段 complete；`run_ledger.jsonl` ≥6 行；`result.json.output_contract_fulfilled` 每项 filled（或 limits 有说明）；`report.md` 每问有检验/统计量/df/p/效应量/CI/解读。
