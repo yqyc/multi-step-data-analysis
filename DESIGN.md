@@ -1,4 +1,4 @@
-# DESIGN — 多步骤数据分析 Skill（v3.0）
+# DESIGN — 多步骤数据分析 Skill（v4.0）
 
 ## 目标
 把"一批原始表 + 一句科研需求"做成一条**可复算、可定位失败、可恢复**的分析链：导入/对齐 → 清洗 → 统计/回归/SQL → 图 → 报告 → 契约映射。任何汇总数字都能回到计算与数据行；原始数据问题与分析步骤造成的变化分开记录。
@@ -48,6 +48,11 @@
 - `run_all.py`：自动生成/复用计划；dry-run 不通过时移除坏问题并记录 `removed_questions`；pipeline 失败/无结果且预算允许时用 profile 保守计划（describe + 基础分组比较）重试；无 `result.json` 时写出 `failed` 兜底结构；`run_summary` 写入各步 rc/耗时。
 - `db_schema.py`：写 `sql_query` 前查看 SQLite 表/列/样例。
 - `make_plan.py`：支持结构化问题列表（含 `sql` 字段）或任意嵌套文本 + `task.md`；显式列名优先于中文别名；回归按 "from" 拆分因变量/预测变量；无问题文本时从列名生成默认草稿。
+
+## 可核验性（v4）
+- 行级：清洗表带 `_row_id`（原始 1-based 行号）；结果 `data_source` 记录表、交付清洗表相对路径与 `row_ids_sample`。
+- 独立复核 `audit.py`：不读报告自述，从清洗表重算 describe/group/correlation/OLS 并与 `result.json` 容差比对；检查报告 claims、SQL CSV 行数、清洗行数守恒、图/证据/字典/复跑脚本；输出 `verification.json`+`audit_report.md`，摘要写回 `result.json.verification`。
+- 对账与声明：`cleaning_audit.json`/`cleaning_impact.csv`、`report_claims.json`、`data_dictionary.json`、`figure_captions.md`、`reproduce.sh`。
 
 ## 已知边界
 不覆盖生存分析、混合模型、时间序列、机器学习建模、非线性回归、多重插补、加权抽样。图不含多面板排版；中文字体缺失不影响数字与报告。`gain_report.py` 的对比基线是脚本化朴素做法（仅作诊断），不是官方基础 Agent 对照。
