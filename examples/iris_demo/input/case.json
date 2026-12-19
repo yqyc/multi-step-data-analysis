@@ -1,0 +1,16 @@
+{
+ "case_id": "local-iris-001",
+ "task": "请完成以下分析：\n1. 三种鸢尾花的萼片长度 sepal_length 是否存在显著差异？\n2. 花瓣长度 petal_length 与花瓣宽度 petal_width 是否相关？\n3. 四个形态指标（sepal_length, sepal_width, petal_length, petal_width）的描述统计。",
+ "output_contract": {
+  "cleaned_data": true,
+  "statistical_results": true,
+  "assumptions": true,
+  "figures": true,
+  "report": true,
+  "quality_checks": true,
+  "reproducibility": true,
+  "limitations": true,
+  "summary": true,
+  "unknown_custom_field": true
+ }
+}
