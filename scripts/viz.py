@@ -84,6 +84,13 @@ def main():
     os.makedirs(fdir, exist_ok=True)
     index = []
 
+    def save_fig(fig, fp):
+        fig.savefig(fp)
+        try:
+            fig.savefig(os.path.splitext(fp)[0] + ".svg")  # 矢量副本（文本可检视，便于复核/排版）
+        except Exception:
+            pass
+
     def _canon(s):
         return str(s).strip().replace("  ", " ")
     by_qid = {}
@@ -119,7 +126,7 @@ def main():
                 ax.set_title(f"{qid}: {r['outcome']} by {r['group']}", fontsize=9)
                 fig.tight_layout()
                 fp = os.path.join(fdir, f"{qid}_box.png")
-                fig.savefig(fp)
+                save_fig(fig, fp)
                 plt.close(fig)
                 why = "组间比较：箱线图看分布/中位数/IQR/离群点，比均值±SD 更稳"
                 index.append({"qid": qid, "chart": "boxplot", "file": fp, "why": why, "x": r["group"], "y": r["outcome"]})
@@ -137,7 +144,7 @@ def main():
                 ax.set_title(f"{qid}: {r['x']} vs {r['y']}", fontsize=9)
                 fig.tight_layout()
                 fp = os.path.join(fdir, f"{qid}_scatter.png")
-                fig.savefig(fp)
+                save_fig(fig, fp)
                 plt.close(fig)
                 why = "两数值变量：散点看关系形态、离群点与线性/单调趋势"
                 index.append({"qid": qid, "chart": "scatter", "file": fp, "why": why, "x": r["x"], "y": r["y"]})
@@ -163,7 +170,7 @@ def main():
                     ax.tick_params(labelsize=6)
                 fig.tight_layout()
                 fp = os.path.join(fdir, f"{qid}_hist.png")
-                fig.savefig(fp)
+                save_fig(fig, fp)
                 plt.close(fig)
                 why = "描述性分布：直方图看形态/偏态/多峰（配合 describe 的 n/均值/SD/中位/IQR）"
                 index.append({"qid": qid, "chart": "histogram", "file": fp, "why": why, "vars": vars})
@@ -182,7 +189,7 @@ def main():
                 ax.tick_params(labelsize=7)
                 fig.tight_layout()
                 fp = os.path.join(fdir, f"{qid}_bar.png")
-                fig.savefig(fp)
+                save_fig(fig, fp)
                 plt.close(fig)
                 why = "分类×分类：分簇条形看各格频数（与卡方期望频数一起读）"
                 index.append({"qid": qid, "chart": "bar", "file": fp, "why": why})
@@ -203,7 +210,7 @@ def main():
                 ax.set_title(f"{qid}: paired {c1} vs {c2}", fontsize=9)
                 fig.tight_layout()
                 fp = os.path.join(fdir, f"{qid}_pairbox.png")
-                fig.savefig(fp)
+                save_fig(fig, fp)
                 plt.close(fig)
                 why = "配对两列：并列箱线看整体位移（配对差值分布见 paired_compare 结果）"
                 index.append({"qid": qid, "chart": "paired_box", "file": fp, "why": why})
@@ -249,7 +256,7 @@ def main():
                 ax.set_title(f"{qid}: {y} ~ {'+'.join(xs)}", fontsize=8.5)
                 fig.tight_layout()
                 fp = os.path.join(fdir, f"{qid}_regression.png")
-                fig.savefig(fp)
+                save_fig(fig, fp)
                 plt.close(fig)
                 index.append({"qid": qid, "chart": chart, "file": fp, "why": why, "y": y, "xs": xs})
                 r["figure_spec"] = {"chart": chart, "why": why}
@@ -279,7 +286,7 @@ def main():
                 ax.set_title(f"{qid}: {cols[num_i]} by {cols[lab_i] if lab_i is not None else 'row'}", fontsize=8.5)
                 fig.tight_layout()
                 fp = os.path.join(fdir, f"{qid}_query.png")
-                fig.savefig(fp)
+                save_fig(fig, fp)
                 plt.close(fig)
                 why = "SQL 查询结果：柱状看各行的数值列（前 12 行），完整表格见 query_results CSV"
                 index.append({"qid": qid, "chart": "bar", "file": fp, "why": why})
@@ -289,6 +296,17 @@ def main():
             traceback.print_exc()
             r.setdefault("notes", []).append(f"绘图失败: {type(e).__name__}: {e}"[:200])
 
+    cap = ["# 图注（figure captions）", ""]
+    for it in index:
+        svg = os.path.splitext(it["file"])[0] + ".svg"
+        if os.path.exists(svg):
+            it["svg"] = svg
+        it["caption"] = f"{it.get('qid')} [{it.get('chart')}] {it.get('why')}（n/统计见 report.md 对应问题）"
+        cap.append(f"- **{it.get('qid')}** `{os.path.basename(it['file'])}` [{it.get('chart')}]：{it.get('why')}")
+    try:
+        open(os.path.join(args.out, "figure_captions.md"), "w", encoding="utf-8").write("\n".join(cap) + "\n")
+    except Exception:
+        pass
     res["figures"] = [it["file"] for it in index]
     res["figure_index"] = index
     json.dump(res, open(os.path.join(args.out, "result.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1, default=str)
