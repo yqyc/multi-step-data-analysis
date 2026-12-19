@@ -157,7 +157,173 @@ def cols_of(table):
     return num, cats
 
 
-def fill_question(item, text, num_cols, cat_cols, tables, qid):
+def all_col_names(table):
+    return [_canon(c.get("name")) for c in (table.get("columns") or []) if c.get("name") is not None]
+
+
+def choose_table(text, tables):
+    """按文本里出现的表名/列名（含中文别名）给表打分，返回 (表键, 分数)。"""
+    raw = text or ""
+    tl = raw.lower()
+    best = (None, -1)
+    for tk, tv in tables.items():
+        score = 0
+        base = os.path.basename(str(tk)).lower()
+        stem = os.path.splitext(base)[0]
+        if base and base in tl:
+            score += 8
+        elif stem and stem in tl:
+            score += 5
+        tname = str(tk).lower()
+        if tname in tl and tname != base:
+            score += 2
+        for c in all_col_names(tv):
+            if c.lower() in tl:
+                score += 2
+        for zh, en in ZH2EN.items():
+            if zh in raw:
+                for c in all_col_names(tv):
+                    if en.lower() in c.lower():
+                        score += 1
+                        break
+        if score > best[1]:
+            best = (tk, score)
+    return best
+
+
+def sql_tables_meta(input_dir):
+    """扫描 input 下 SQLite 库，返回 [{db, rel, table, cols:[(name,type)], numeric:[...]}]."""
+    import glob
+    import sqlite3
+    metas = []
+    dbs = sorted(glob.glob(os.path.join(input_dir, "**", "*.sqlite"), recursive=True)
+                 + glob.glob(os.path.join(input_dir, "**", "*.db"), recursive=True))
+    for db in dbs:
+        try:
+            con = sqlite3.connect("file:" + db.replace("\\", "/") + "?mode=ro", uri=True)
+            names = [r[0] for r in con.execute(
+                "SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+            for tn in names:
+                info = list(con.execute(f'PRAGMA table_info("{tn}")'))
+                cols = [(r[1], (r[2] or "").upper()) for r in info]
+                num = [n for n, ty in cols if any(k in ty for k in ("INT", "REAL", "FLOA", "DOUB", "NUM", "DEC"))]
+                metas.append({"db": db, "rel": os.path.relpath(db, input_dir), "table": tn, "cols": cols, "numeric": num})
+            con.close()
+        except Exception:
+            continue
+    return metas
+
+
+def _sql_ident(x):
+    return '"%s"' % str(x).replace('"', '""')
+
+
+def sql_draft(text, input_dir, qid, metas):
+    """启发式为'用 SQL 查询…'类问题起一条只读 SELECT 草稿；无法可靠判断时返回 None。"""
+    if not metas:
+        return None
+    raw = text or ""
+    tl = raw.lower()
+    # 选表：列名（含中文别名）命中最多的表
+    best, best_score = None, 0
+    for m in metas:
+        sc = 0
+        if m["rel"].lower() in tl or m["table"].lower() in tl:
+            sc += 3
+        for n, _ in m["cols"]:
+            nl = n.lower()
+            if nl in tl:
+                sc += 2
+                continue
+            for zh, en in ZH2EN.items():
+                if zh in raw and (en in nl or any(tok in nl for tok in en.split())):
+                    sc += 1
+                    break
+        if sc > best_score:
+            best, best_score = m, sc
+    if best is None:
+        best = metas[0]
+    cols = [n for n, _ in best["cols"]]
+    numeric = [n for n in best["numeric"] if n in cols]
+    # 明确提到（含中文别名）的列
+    mentioned = pick_mentioned(raw, cols)
+    # 分组列：'按X分组 / 各X / 每X / by X'
+    group_col = None
+    gm = re.search(r"按\s*([^，。,；;的\s]{1,20}?)\s*(?:分组|group)",
+                   raw, re.I) or re.search(r"(?:各|每)\s*([^，。,；;的\s]{1,20})", raw)
+    if gm:
+        tok = gm.group(1)
+        cand = pick_mentioned(tok, cols)
+        if cand:
+            group_col = cand[0]
+        else:
+            for zh, en in ZH2EN.items():
+                if zh in tok:
+                    cc = [c for c in cols if en in c.lower()]
+                    if cc:
+                        group_col = cc[0]
+                        break
+        if not group_col:
+            for c in cols:
+                if c.lower() in tok.lower():
+                    group_col = c
+                    break
+    if not group_col:
+        for c in cols:
+            if c in mentioned and c not in numeric:
+                group_col = c
+                break
+    if not group_col and re.search(r"分组|group by|各|每|by\b", raw):
+        cats = [c for c in cols if c not in numeric]
+        if cats:
+            group_col = cats[0]
+
+    metrics = [c for c in mentioned if c != group_col]
+    if not metrics:
+        metrics = [c for c in numeric if c != group_col]
+    has_avg = bool(re.search(r"平均|均值|avg|average|mean", raw, re.I))
+    has_sum = bool(re.search(r"总和|总计|合计|sum\b|total", raw, re.I))
+    has_max = bool(re.search(r"最大|最高|max\b", raw, re.I))
+    has_min = bool(re.search(r"最小|最低|min\b", raw, re.I))
+    has_cnt = bool(re.search(r"计数|数量|多少|条数|行数|count\b", raw, re.I))
+
+    exprs = []
+    if group_col:
+        exprs.append(_sql_ident(group_col))
+    if metrics:
+        for c in metrics[:4]:
+            qc = _sql_ident(c)
+            count_like = bool(re.search(r"(?:^|_)(?:count|num|n)$|数$|数量$", c, re.I))
+            if count_like and not (has_max or has_min):
+                # 计数型列：“缺陷数”这类既可合计也可平均 → 同时给 SUM 与 AVG
+                exprs.append(f"SUM({qc}) AS sum_{c}")
+                exprs.append(f"ROUND(AVG({qc}),4) AS average_{c}")
+            elif has_max and not (has_avg or has_sum or has_min):
+                exprs.append(f"MAX({qc}) AS max_{c}")
+            elif has_min and not (has_avg or has_sum or has_max):
+                exprs.append(f"MIN({qc}) AS min_{c}")
+            elif has_sum and not has_avg:
+                exprs.append(f"SUM({qc}) AS sum_{c}")
+            elif has_avg and not (has_sum or has_max or has_min):
+                exprs.append(f"ROUND(AVG({qc}),4) AS average_{c}")
+            elif has_avg and has_sum:
+                exprs.append(f"ROUND(AVG({qc}),4) AS average_{c}")
+                exprs.append(f"SUM({qc}) AS sum_{c}")
+            else:
+                exprs.append(_sql_ident(c))
+    elif has_cnt:
+        exprs.append("COUNT(*) AS n")
+    if not exprs:
+        exprs = [_sql_ident(c) for c in cols[:5]] or ["*"]
+    sql = "SELECT " + ", ".join(exprs) + f" FROM {_sql_ident(best['table'])}"
+    if group_col:
+        sql += f" GROUP BY {_sql_ident(group_col)} ORDER BY {_sql_ident(group_col)}"
+    sql += " LIMIT 500"
+    return {"id": qid, "type": "sql_query", "question": (raw or "SQL 查询")[:200],
+            "sql": sql, "database": best["rel"]}
+
+
+def fill_question(item, text, num_cols, cat_cols, tables, qid, input_dir=None, sql_metas=None):
     q = {}
     if isinstance(item, dict):
         q = {k: item[k] for k in FIELDS if k in item and item[k] is not None}
@@ -170,6 +336,22 @@ def fill_question(item, text, num_cols, cat_cols, tables, qid):
         text = q.get("question") or q.get("prompt") or text
     else:
         q = {"question": text}
+    # 选表：优先用问题文本里出现的列名/文件名；选定后只用该表的列
+    if not q.get("table") and len(tables) > 1:
+        tk, sc = choose_table(text, tables)
+        if tk and sc > 0:
+            q["table"] = tk
+    local_tables = tables
+    if q.get("table") in tables:
+        local_tables = {q["table"]: tables[q["table"]]}
+    local_num, local_cat = [], []
+    for tv in local_tables.values():
+        n2, c2 = cols_of(tv)
+        local_num += [c for c in n2 if c not in local_num]
+        local_cat += [x for x in c2 if x not in local_cat]
+    if local_num or local_cat:
+        num_cols, cat_cols = local_num, local_cat
+
     t = norm_type(q.get("type")) if q.get("type") else None
     if t not in ("describe", "group_compare", "paired_compare", "correlation", "categorical_assoc",
                  "regression", "sql_query"):
@@ -179,30 +361,29 @@ def fill_question(item, text, num_cols, cat_cols, tables, qid):
     q["type"] = t
     q.setdefault("id", qid)
     q.setdefault("question", (text or t)[:160])
-    if len(tables) > 1 and not q.get("table"):
-        # choose table containing mentioned columns
-        mnum = pick_mentioned(text, num_cols)
-        mcat = pick_mentioned(text, cat_cols)
-        for tk, tv in tables.items():
-            tn, tc = cols_of(tv)
-            if (set(mnum[:2]) <= set(tn) and set(mcat[:1]) <= set(tc)):
-                q["table"] = tk
-                break
 
     mnum = pick_mentioned(text, num_cols)
     mcat = pick_mentioned(text, cat_cols)
+    local_cols_all = []
+    for tv in local_tables.values():
+        local_cols_all += [c for c in all_col_names(tv) if c not in local_cols_all]
+    m_all = pick_mentioned(text, local_cols_all)
 
     def first(seq, default=None):
         return seq[0] if seq else default
 
     if t == "group_compare":
-        q.setdefault("outcome", q.get("outcome_col") or first(mnum, first(num_cols)))
         g = q.get("group") or q.get("group_col") or first(mcat)
         if not g:
             # maybe text mentions a numeric grouping candidate
             g = first([c for c in cat_cols if c in text], first(cat_cols))
         if g:
             q["group"] = g
+        if not q.get("outcome"):
+            # 文本里提到、又不是分组列的那一列（可为数值或待转数值的混合列）
+            cand = [c for c in m_all if c != q.get("group")]
+            q["outcome"] = q.get("outcome_col") or first(cand, first([c for c in mnum if c != q.get("group")],
+                                                                     first([c for c in num_cols if c != q.get("group")])))
         if not q.get("outcome") or not q.get("group"):
             return None
     elif t == "paired_compare":
@@ -243,7 +424,8 @@ def fill_question(item, text, num_cols, cat_cols, tables, qid):
                 mn = pick_mentioned(text, num_cols)
                 y = mn[-1] if mn else (num_cols[-1] if num_cols else None)
         if not xs:
-            xs = [c for c in dict.fromkeys(pick_mentioned(text, num_cols) + num_cols) if c != y][:4]
+            ment = [c for c in dict.fromkeys(pick_mentioned(text, num_cols)) if c != y]
+            xs = ment[:4] if ment else [c for c in num_cols if c != y][:4]
         if not y or not xs:
             return None
         q["y"] = y
@@ -252,6 +434,11 @@ def fill_question(item, text, num_cols, cat_cols, tables, qid):
         if not q.get("vars"):
             q["vars"] = (mnum or num_cols)[:6]
     elif t == "sql_query":
+        if not q.get("sql") and input_dir:
+            draft = sql_draft(text, input_dir, q.get("id", qid), sql_metas or [])
+            if draft:
+                q["sql"] = draft["sql"]
+                q.setdefault("database", draft.get("database"))
         if not q.get("sql"):
             return None
     return q
@@ -289,36 +476,63 @@ def main():
     case = load(os.path.join(args.input, "case.json"), {}) or {}
     notes = []
     items = None
-    for key in ("questions", "analysis_questions", "analysisQuestions", "tasks", "question_list"):
-        if isinstance(case.get(key), list) and case[key]:
-            items = case[key]
-            notes.append(f"source: case.json[{key}] ({len(items)})")
+    for key in ("questions", "analysis_questions", "analysisQuestions", "tasks", "question_list",
+                "queries", "items", "requirements"):
+        v = case.get(key)
+        if isinstance(v, list) and v and all(isinstance(x, (str, dict)) for x in v):
+            items = v
+            notes.append(f"source: case.json[{key}] ({len(v)})")
             break
     if items is None:
-        text = ""
-        for key in ("prompt", "task", "question", "instruction", "request", "brief", "objective"):
-            v = case.get(key)
-            if isinstance(v, str) and v.strip():
-                text = v
-                notes.append(f"source: case.json[{key}] text")
-                break
-        if not text and os.path.exists(os.path.join(args.input, "task.md")):
-            md = open(os.path.join(args.input, "task.md"), encoding="utf-8", errors="replace").read()
-            # only use task.md when it is short & case-specific (<= 2500 chars)
-            if len(md.strip()) <= 2500:
-                text = md
-                notes.append("source: input/task.md (short)")
+        # 递归收集 case.json 里所有文本型字段（题目可能嵌在 task/instruction/description 等任意键下）
+        texts = []
+
+        def _walk(o, depth=0):
+            if depth > 6:
+                return
+            if isinstance(o, str) and 8 <= len(o) <= 20000:
+                texts.append(o)
+            elif isinstance(o, dict):
+                for k, v in o.items():
+                    if str(k).lower() in ("output_contract", "contract", "fields", "schema", "data", "columns"):
+                        continue
+                    _walk(v, depth + 1)
+            elif isinstance(o, list):
+                for v in o[:20]:
+                    _walk(v, depth + 1)
+
+        _walk(case)
+        text = "\n".join(texts)
+        notes.append(f"source: case.json 全文本 ({len(texts)} 字段)")
+        if os.path.exists(os.path.join(args.input, "task.md")):
+            try:
+                md = open(os.path.join(args.input, "task.md"), encoding="utf-8", errors="replace").read()
+            except Exception:
+                md = ""
+            if md.strip():
+                text = (text + "\n" + md[:8000]).strip()
+                notes.append(f"+ task.md ({len(md)} chars)")
         qs = split_questions(text)
+        if not qs:
+            # 文本没有问句结构：从文本行中直接找含列名/分析动词的行
+            for line in text.splitlines():
+                s = re.sub(r"^\s*(?:\d+[.、)]|[-*•])\s*", "", line).strip()
+                if 8 <= len(s) <= 300 and re.search(
+                        r"回归|regress|相关|correlat|比较|compare|差异|differ|描述|describe|分布|"
+                        r"配对|paired|卡方|chi|关联|associat|sql|select|查询|query", s, re.I):
+                    qs.append(s)
+            qs = list(dict.fromkeys(qs))[:8]
         if qs:
             items = qs
+            notes.append(f"text 问句 {len(qs)} 条")
 
+    sql_metas = sql_tables_meta(args.input)
     questions = []
     if items:
         for i, it in enumerate(items):
             txt = it.get("question") if isinstance(it, dict) else str(it)
-            if "sql" in str(it.get("type") if isinstance(it, dict) else "").lower() and isinstance(it, dict):
-                pass
-            q = fill_question(it, txt, all_num, all_cat, tables, "Q%d" % (i + 1))
+            q = fill_question(it, txt, all_num, all_cat, tables, "Q%d" % (i + 1),
+                              input_dir=args.input, sql_metas=sql_metas)
             if q:
                 questions.append(q)
             else:
