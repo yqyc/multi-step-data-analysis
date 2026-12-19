@@ -154,7 +154,7 @@ def main():
                 df = get_df(q, tables)
                 if df is None:
                     continue
-                vars = q.get("vars") or [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
+                vars = q.get("vars") or [c for c in df.columns if c != "_row_id" and pd.api.types.is_numeric_dtype(df[c])]
                 vars = [v for v in vars if v in df.columns][:6]
                 if not vars:
                     continue
