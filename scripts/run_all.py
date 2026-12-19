@@ -262,6 +262,15 @@ def main():
     else:
         selfcheck_pass = False
 
+    # 5b) 独立复核（从清洗表重算 + 报告 claim 回查 + 交付完整性）
+    audit_pass = False
+    if os.path.exists(rp):
+        au_rc, au_out, au_err = step("audit", "audit.py",
+                                     ["--out", args.out, "--work", args.work, "--case", case_path], 180)
+        audit_pass = (au_rc == 0)
+        if not audit_pass:
+            warn.append("audit 未通过（见 out/verification.json / audit_report.md）")
+
     # 6) 保证 result.json 存在
     if not os.path.exists(rp):
         r = write_fallback(args.out, case_path, f"no result.json after pipeline rc={rc}: {err[-200:]}", steps)
@@ -283,6 +292,7 @@ def main():
         r["limitations"] = r["limits"]
         changed = True
     r["run_summary"] = {"status": r.get("status"), "selfcheck_passed": selfcheck_pass,
+                        "audit_passed": audit_pass,
                         "elapsed_s": round(time.time() - t0, 2), "entry": "run_all.py",
                         "steps": steps, "warnings": warn, "finished_at": now()}
     save(rp, r)
@@ -296,8 +306,8 @@ def main():
                     + "\n".join(f"- {x}" for x in (r.get("limits") or ["无"])) + "\n")
 
     print(f"RUN_ALL {r.get('status')} | results={len(r.get('results') or [])} | "
-          f"selfcheck={'PASS' if selfcheck_pass else 'FAIL'} | elapsed={round(time.time() - t0, 1)}s | "
-          f"out={args.out}")
+          f"selfcheck={'PASS' if selfcheck_pass else 'FAIL'} | audit={'PASS' if audit_pass else 'FAIL'} | "
+          f"elapsed={round(time.time() - t0, 1)}s | out={args.out}")
     if not selfcheck_pass and r.get("status") == "success":
         print("WARN: selfcheck 未通过，请查看 out/quality_checks.json")
     sys.exit(0)
