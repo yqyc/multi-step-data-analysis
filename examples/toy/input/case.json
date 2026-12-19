@@ -1,0 +1,15 @@
+{
+ "case_id": "toy-demo-001",
+ "title": "Synthetic toy example (NOT a benchmark case)",
+ "questions": [
+  "ctrl 与 treat 两组的 y_value 是否存在差异？",
+  "x_value 与 y_value 是否相关？",
+  "用 x_value 和 group 预测 y_value 的线性回归"
+ ],
+ "output_contract": [
+  "cleaned_data",
+  "results",
+  "report_path",
+  "quality_checks"
+ ]
+}
