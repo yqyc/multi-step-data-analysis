@@ -255,7 +255,7 @@ def desc_one(x):
 def q_describe(q, df):
     out = {"qid": q.get("id"), "type": "describe", "question": q.get("question") or "",
            "variables": {}, "notes": []}
-    for v in q.get("vars") or [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]:
+    for v in q.get("vars") or [c for c in df.columns if c != "_row_id" and pd.api.types.is_numeric_dtype(df[c])]:
         if v not in df.columns:
             out["notes"].append(f"列不存在: {v}")
             continue
@@ -949,7 +949,7 @@ def main():
             continue
         df = tables[k]
         cf = clean_files.get(k)
-        rec = {"table": k, "clean_file": (os.path.join("clean", os.path.basename(cf)) if cf else None),
+        rec = {"table": k, "clean_file": (("clean/" + os.path.basename(cf).replace("\\", "/")) if cf else None),
                "n_rows": int(len(df))}
         if "_row_id" in df.columns:
             vals = []
@@ -1021,7 +1021,7 @@ def main():
             "python": sys.version.split()[0],
             "pandas": pd.__version__, "numpy": np.__version__, "scipy": __import__("scipy").__version__,
             "seed": SEED,
-            "input_sha256": {f["rel"]: sha256_file(f["path"]) for f in list_input_files(os.path.dirname(args.case) or "/input") if f["ext"] in (".csv", ".tsv", ".sqlite", ".db", ".xlsx", ".xls")},
+            "input_sha256": {f["rel"]: sha256_file(f["path"]) for f in list_input_files(os.path.dirname(args.case) or "/input") if f["ext"] in (".csv", ".tsv", ".data", ".dat", ".sqlite", ".db", ".xlsx", ".xls")},
             "plan_sha256": sha256_file(args.plan),
         },
         "artifacts": [os.path.join(args.out, "report.md"), os.path.join(args.out, "stats.json")] + figs,
@@ -1033,6 +1033,15 @@ def main():
     }
 
     result["query_results"] = [r for r in results if r.get("type") == "sql_query"]
+    result["change_records"] = result.get("changes") or []
+    in_sha = result.get("reproducibility", {}).get("input_sha256") or {}
+    result["sources"] = [{"file": rel, "sha256": sha, "kind": os.path.splitext(rel)[1].lstrip(".").lower() or "data",
+                          "rows": None} for rel, sha in in_sha.items()]
+    for qr in result["query_results"]:
+        if qr.get("database"):
+            if not any((s0.get("file") == qr.get("database")) for s0 in result["sources"]):
+                result["sources"].append({"file": qr.get("database"), "sha256": None, "kind": "sqlite",
+                                          "query": qr.get("sql")})
     write_json(os.path.join(args.out, "query_results.json"), result["query_results"])
 
     write_json(os.path.join(args.out, "result.json"), result)
