@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## v5.0（2026-12-19）
+针对 v4 降分与三路子代理盲审/对抗测试的修复：
+- **修复重复检测失效（v4 最大回归）**：`clean.py` 去重/风险列数/异常值时排除 `_row_id`；`analyze/viz` 默认统计列排除 `_row_id`；报告补行号说明。恢复 Iris/Concrete 等夹具的重复记录发现（只记录不删）。
+- **输入鲁棒性**：`common.py` 支持 `.data/.dat`、分隔符嗅探、无表头首行数字判定与语义列名恢复（公开文档形态或字典顺序，否则 col1..N）。
+- **任务覆盖**：`make_plan.py` 子句级拆分（多项要求→多问）、多指标 group_compare 展开、中文别名最长优先、低基数数值列可作分组（如龄期）、回归 `regression of Y on X/from/对…的回归` 句式、题面清洗指令→plan.cleaning、自然语言 SQL 草稿增强（中文别名/前 N 排序/分组聚合/计数+均值）。
+- **契约引擎**：多形态解析（list/dict/JSON-Schema/fields/required_files）；中文契约字段与近义关键词映射；`methods` 与无回归/无 SQL 的结构化说明；契约值统一为 out 相对 posix 路径；顶层补 `sources` 与 `change_records`。
+- **独立复核**：SQL-only 结果不再误报 claims 失败；audit 仍逐项记录 verification。
+- **SKILL.md**：新增 Agent 运行手册（先读题/列要求→一条命令→看计划与状态→交付名固定/预算/禁改脚本）；文档版本统一 v5.0。
+
 ## v4.0（2026-12-19）
 **借鉴同题公开作品（GitHub 检索 agent-6aefb2fd，20+ 份公开仓库）的共性做法**：高分作品的差异不在更多模型/ML（同题公开作品也不做 logistic/PCA），而在**可核验的交付结构**——行级溯源、独立重算复核、报告数字 claim 回查、清洗对账、结构化字段字典、图表矢量副本/图注、一键复跑脚本。
 
