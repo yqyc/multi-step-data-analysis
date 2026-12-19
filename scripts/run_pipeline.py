@@ -277,26 +277,40 @@ def dry_run(ctx):
                 _glob.glob(os.path.join(ctx["input"], "**", "*.db"), recursive=True)
             if not dbs:
                 probs.append("plan 有 sql_query 问题但 input 下没有 .sqlite/.db 文件")
-    # 字段存在性：对照 profile（若已有）或跳过
+    # 字段存在性：对照 profile（若已有）；问题指定了 table 就按该表校验
     prof = load(os.path.join(ctx["work"], "profile.json"))
     if prof and plan:
-        allcols = set()
-        for v in (prof.get("tables") or {}).values():
+        tab_cols = {}
+        for k, v in (prof.get("tables") or {}).items():
             if "error" in v:
                 continue
-            allcols |= {str(c.get("name")).strip().replace("  ", " ") for c in (v.get("columns") or [])}
+            tab_cols[k] = {str(c.get("name")).strip().replace("  ", " ") for c in (v.get("columns") or [])}
+        allcols = set().union(*tab_cols.values()) if tab_cols else set()
         for q in plan.get("questions") or []:
             t = norm_type(q.get("type"))
+            if t == "sql_query":
+                continue
             xs = q.get("xs") or q.get("predictors") or q.get("x") or q.get("features") or []
             if isinstance(xs, str):
                 xs = [xs]
             need = {"group_compare": [q.get("outcome"), q.get("group")], "correlation": [q.get("x"), q.get("y")],
                     "paired_compare": q.get("columns") or [], "categorical_assoc": [q.get("a"), q.get("b")],
-                    "describe": [], "sql_query": [],
+                    "describe": q.get("vars") or [], "sql_query": [],
                     "regression": [q.get("y") or q.get("outcome")] + list(xs)}.get(t, [])
-            for c in need:
-                if c and str(c).strip().replace("  ", " ") not in allcols:
+            need = [str(c).strip().replace("  ", " ") for c in need if c]
+            if not need:
+                continue
+            qt = q.get("table")
+            if qt and qt in tab_cols:
+                missing = [c for c in need if c not in tab_cols[qt]]
+                for c in missing:
+                    probs.append(f"{q.get('id')}: 表 {qt} 中列不存在: {c}")
+            else:
+                missing = [c for c in need if c not in allcols]
+                for c in missing:
                     probs.append(f"{q.get('id')}: 列不存在: {c}")
+                if not missing and len(tab_cols) > 1 and not any(set(need) <= cols for cols in tab_cols.values()):
+                    probs.append(f"{q.get('id')}: 这些列不在同一张表中（请用 table 指定）: {', '.join(need)}")
     if probs:
         print("DRY-RUN FAIL:")
         for p in probs:
@@ -444,12 +458,12 @@ def main():
         if state.get("reason"):
             r["pipeline"]["reason"] = state["reason"]
         save(rp, r)
-        if all_complete:
-            try:
-                from contract_map import finalize
-                finalize(args.out, args.work, load(args.case, {}) or {})
-            except Exception as e:  # noqa
-                print(f"WARN: finalize 失败（不改变退出码）: {type(e).__name__}: {e}", file=sys.stderr)
+        # 即使部分失败也尽量交付已有产物：拷贝 clean/code/evidence 并刷新契约映射（不改 status）
+        try:
+            from contract_map import finalize
+            finalize(args.out, args.work, load(args.case, {}) or {})
+        except Exception as e:  # noqa
+            print(f"WARN: finalize 失败（不改变退出码）: {type(e).__name__}: {e}", file=sys.stderr)
 
     print(f"PIPELINE {state['status']}: " + " ".join(f"{s.get('name')}={s.get('status')}" for s in stages))
     sys.exit(0 if state["status"] == "success" else 1)
