@@ -13,6 +13,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import shutil
 
 EVIDENCE_FILES = ("pipeline_state.json", "run_manifest.json", "run_ledger.jsonl",
@@ -46,24 +47,82 @@ def _sha(p):
 
 
 def contract_fields(case):
-    """Return [(name, required)] from case.json output_contract (all supported shapes)."""
-    raw = (case or {}).get("output_contract") or (case or {}).get("outputContract") or []
+    """Return [(name, required)] from case.json output_contract (all supported shapes).
+
+    支持：list[str]、list[dict]（name/key/field/id + required）、dict[name->bool/spec]、
+    JSON-Schema 形（{type, properties, required}）、{fields/required_files/...} 包装形。
+    """
+    raw = (case or {}).get("output_contract")
+    if raw is None:
+        raw = (case or {}).get("outputContract")
+    if raw is None:
+        raw = (case or {}).get("contract")
     out = []
-    if isinstance(raw, dict):
-        for k, v in raw.items():
-            out.append((str(k), bool(v) if isinstance(v, bool) else True))
-    elif isinstance(raw, list):
-        for it in raw:
+    seen = set()
+
+    def add(nm, req=True):
+        nm = str(nm)
+        if nm and nm not in seen:
+            seen.add(nm)
+            out.append((nm, bool(req)))
+
+    def from_list(lst):
+        for it in lst or []:
             if isinstance(it, str):
-                out.append((it, True))
+                add(it, True)
             elif isinstance(it, dict):
                 nm = it.get("name") or it.get("key") or it.get("field") or it.get("id")
                 if nm:
-                    out.append((str(nm), bool(it.get("required", True))))
-    elif isinstance(raw, str):
-        out.append((raw, True))
-    return out
+                    add(nm, it.get("required", True))
 
+    def from_obj(obj):
+        if isinstance(obj, dict):
+            if isinstance(obj.get("properties"), dict):
+                reqs = obj.get("required") or []
+                props = obj["properties"]
+                for k, v in props.items():
+                    if isinstance(reqs, list) and reqs:
+                        req = k in reqs
+                    elif isinstance(v, dict) and "required" in v:
+                        req = bool(v.get("required"))
+                    else:
+                        req = True
+                    add(k, req)
+                return True
+            for k in ("fields", "required_files", "requiredFields", "outputs", "deliverables", "artifacts"):
+                if k in obj:
+                    v = obj[k]
+                    if isinstance(v, list):
+                        from_list(v)
+                        if k == "required_files":
+                            pass
+                        return True
+                    if isinstance(v, dict):
+                        for kk, vv in v.items():
+                            add(kk, vv if isinstance(vv, bool) else (vv.get("required", True) if isinstance(vv, dict) else True))
+                        return True
+            if isinstance(obj.get("required"), list) and all(isinstance(x, str) for x in obj["required"]):
+                for nm in obj["required"]:
+                    add(nm, True)
+                return True
+        return False
+
+    if isinstance(raw, str):
+        add(raw, True)
+    elif isinstance(raw, list):
+        from_list(raw)
+    elif isinstance(raw, dict):
+        if not from_obj(raw):
+            for k, v in raw.items():
+                if isinstance(v, bool):
+                    add(k, v)
+                elif isinstance(v, dict):
+                    add(k, v.get("required", True))
+                elif v is None:
+                    add(k, True)
+                else:
+                    add(k, True)
+    return out
 
 def _norm(s):
     return "".join(ch.lower() for ch in str(s) if ch.isalnum())
@@ -152,7 +211,7 @@ def build_artifacts(out_dir, work_dir, result):
         snap = []
         for f in (profile.get("files") or []):
             rel = f.get("rel")
-            if rel and rel.lower().endswith((".csv", ".tsv", ".sqlite", ".db", ".xlsx", ".xls")):
+            if rel and rel.lower().endswith((".csv", ".tsv", ".data", ".dat", ".sqlite", ".db", ".xlsx", ".xls")):
                 p = os.path.join(profile.get("input_dir") or "", rel)
                 snap.append({"rel": rel, "sha256": _sha(p) if os.path.exists(p) else None,
                              "bytes": f.get("size")})
@@ -194,6 +253,15 @@ def build_artifacts(out_dir, work_dir, result):
         "regression_results": regression_results, "query_results": queries,
         "effect_sizes": result.get("effect_sizes") or [], "confidence_intervals": result.get("confidence_intervals") or [],
         "assumptions": result.get("assumptions") or [], "interpretations": interpretations,
+        "methods": {"summary": "；".join(
+                        f"{r.get('qid')}:{r.get('type')}({r.get('test') or r.get('design') or 'n/a'})" for r in results),
+                    "by_question": [{"qid": r.get("qid"), "type": r.get("type"),
+                                     "method": r.get("test") or r.get("design"),
+                                     "n": r.get("n"), "alpha": r.get("alpha")} for r in results]},
+        "regression_results_empty": {"n_models": 0, "models": [],
+                                     "note": "no regression question was requested/performed in this run"},
+        "query_results_empty": {"n_queries": 0, "queries": [],
+                                "note": "no SQL query was requested/performed in this run"},
         "summary_text": summary_text,
         "figures": figures, "figure_index": figure_index,
         "report_path": report_path if os.path.exists(report_path) else None,
@@ -219,6 +287,12 @@ def build_artifacts(out_dir, work_dir, result):
                                                             "columns": [c.get("name") for c in (v.get("columns") or [])]}
                                                         for k, v in (profile.get("tables") or {}).items() if isinstance(v, dict)},
         "artifacts": out_files, "artifacts_abs": [os.path.join(out_dir, f) for f in out_files],
+        "evidence": sorted([os.path.join(out_dir, "evidence", f) for f in os.listdir(os.path.join(out_dir, "evidence"))]
+                           + [os.path.join(out_dir, f) for f in os.listdir(out_dir) if f in ("verification.json", "audit_report.md", "report_claims.json", "cleaning_audit.json", "cleaning_impact.csv")]
+                           ) if os.path.isdir(os.path.join(out_dir, "evidence")) else [],
+        "profile_tables": {k: {"n_rows": v.get("n_rows"), "n_cols": v.get("n_cols"),
+                               "columns": [c.get("name") for c in (v.get("columns") or [])]}
+                           for k, v in (profile.get("tables") or {}).items() if isinstance(v, dict)},
         "timing": timing, "changes": result.get("changes") or [],
     }
     return arts
@@ -226,9 +300,23 @@ def build_artifacts(out_dir, work_dir, result):
 
 def resolve(field, result, arts):
     """Map one contract field name to (value, source). Returns (None, None) when unknown."""
-    if field in result and result.get(field) is not None:
-        return result.get(field), "result." + field
     f = _norm(field)
+    raw_l = str(field).lower()
+    _zh = [("清洗", "clean"), ("统计", "stat"), ("回归", "regress"), ("模型", "regress"),
+           ("可视化", "fig"), ("图表", "fig"), ("图", "fig"), ("报告", "report"), ("说明", "report"),
+           ("代码", "code"), ("脚本", "code"), ("质量", "quality"), ("校验", "quality"),
+           ("检查", "quality"), ("限制", "limit"), ("局限", "limit"), ("不确定", "uncertain"),
+           ("字典", "dictionary"), ("字段", "field"), ("可复现", "reproduc"), ("复现", "reproduc"),
+           ("证据", "evidence"), ("溯源", "lineage"), ("血缘", "lineage"), ("查询", "quer"),
+           ("数据库", "quer"), ("输入", "input"), ("快照", "input"), ("产物", "artifact"),
+           ("交付", "artifact"), ("文件", "artifact"), ("摘要", "summary"), ("结论", "interpret"),
+           ("发现", "interpret"), ("解读", "interpret"), ("效应", "effect"), ("区间", "confidence"),
+           ("前提", "assumption"), ("假设", "assumption"), ("变化", "change"), ("变更", "change"),
+           ("方法", "method"), ("流程", "pipeline"), ("日志", "cleanlog"), ("图注", "caption")]
+    _raw_name = str(field)
+    for _k, _v in _zh:
+        if _k in _raw_name:
+            f = f + _v
 
     def pick(key, src=None):
         v = arts.get(key)
@@ -251,9 +339,21 @@ def resolve(field, result, arts):
         if v is not None:
             return v, s
         return pick("cleaned_tables")
-    if has("verif", "audit", "selfcheck"):
+    if has("verif", "audit", "selfcheck", "valid"):
         v, s = pick("verification")
         return (v, s) if v is not None else pick("quality_checks")
+    if has("outlier", "missing", "duplicate", "imput", "sentinel", "dedup"):
+        v, s = pick("cleaning_audit")
+        return (v, s) if v is not None else pick("cleaning")
+    if has("quality", "qc", "gate", "dataquality"):
+        v, s = pick("verification")
+        return (v, s) if v is not None else pick("quality_checks")
+    if has("evidence", "proof", "supporting"):
+        v, s = pick("evidence")
+        if v is not None:
+            return v, s
+    if has("describe", "descriptive"):
+        return pick("describe_results") if pick("describe_results")[0] is not None else pick("results")
     if has("claim",):
         return pick("claims")
     if has("lineage", "provenance", "rowid", "row_id", "source_rows"):
@@ -262,9 +362,15 @@ def resolve(field, result, arts):
         v, s = pick("figure_captions")
         return (v, s) if v is not None else pick("figure_index")
     if has("sql", "quer", "database", "dbquery"):
-        return pick("query_results")
+        v, s = pick("query_results")
+        return (v, s) if v is not None else pick("query_results_empty")
     if has("regress", "model", "coefficient", "predict"):
-        return pick("regression_results")
+        v, s = pick("regression_results")
+        return (v, s) if v is not None else pick("regression_results_empty")
+    if has("method", "protocol", "workflow"):
+        v, s = pick("methods")
+        if v is not None:
+            return v, s
     if has("effect",):
         return pick("effect_sizes")
     if has("confidence", "ci95", "ci_") or f in ("ci",):
@@ -280,11 +386,15 @@ def resolve(field, result, arts):
         return len(v), "len(artifacts.figures)"
     if has("report", "writeup", "narrative", "markdown"):
         return pick("report_path")
-    if has("code", "script", "program"):
+    if re.search(r"(?:^|[_\- ])(code|script|scripts|program|programs)(?:$|[_\- ])|codefiles|codes(?:$|[_\- ])", raw_l):
         return pick("code")
     if has("quality", "check", "validate", "qc", "gate", "selfcheck"):
         return pick("quality_checks")
     if has("uncertain", "limit", "caveat", "risk", "caveats"):
+        if has("uncertain"):
+            u = result.get("uncertainty")
+            if isinstance(u, list) and u:
+                return u, "result.uncertainty"
         return pick("limitations")
     if has("dictionary", "codebook", "datadict"):
         v, s = pick("data_dictionary")
@@ -292,11 +402,17 @@ def resolve(field, result, arts):
             return v, s
     if has("align"):
         return pick("field_alignment")
-    if has("dict", "schema", "fieldmap", "fields", "fieldlist", "column"):
+    if has("profile", "tableshape", "tablesummary", "tableoverview"):
+        v, s = pick("profile_tables")
+        if v is not None:
+            return v, s
+    if has("dict", "schema", "fieldmap", "fields", "fieldlist", "column", "variable", "variables"):
         v, s = pick("field_map")
         return (v, s) if v is not None else pick("field_alignment")
     if has("pipeline", "stage", "state", "step"):
         return pick("pipeline")
+    if has("manifest") and not has("reproduc"):
+        return pick("manifest")
     if has("manifest", "reproduc", "version", "env", "runtime", "provenance"):
         v, s = pick("reproducibility")
         return (v, s) if v is not None else pick("manifest")
@@ -313,15 +429,17 @@ def resolve(field, result, arts):
             return pick("interpretations")
         v, s = pick("summary_text")
         return (v, s) if v is not None else pick("interpretations")
+    if has("stat", "test", "pvalue", "p_value", "hypothes", "analysis", "result", "group", "comparison", "posthoc", "inference"):
+        return pick("results")
     if has("summary", "abstract", "overview"):
         v, s = pick("summary_text")
         return (v, s) if v is not None else pick("interpretations")
     if has("describe", "descriptive"):
         return pick("describe_results")
-    if has("stat", "test", "pvalue", "p_value", "hypothes", "analysis", "result"):
-        return pick("results")
     if has("table", "data", "dataset", "cleaned"):
         return pick("cleaned_tables") if has("summary", "log") else pick("cleaned_data")
+    if field in result and result.get(field) is not None:
+        return result.get(field), "result." + field
     # fuzzy: normalized key contained in an existing result key or vice versa
     for k, v in result.items():
         if v is None or isinstance(v, (dict, list)) and not v:
@@ -330,6 +448,39 @@ def resolve(field, result, arts):
         if f and (f in nk or nk in f):
             return v, "result." + k
     return None, None
+
+
+def _rel_val(v, out_dir, work_dir):
+    """把交付目录内/工作清洗目录内的绝对路径转成交付相对 posix 路径（契约字段值更可移植）。"""
+    if isinstance(v, str):
+        if not (os.path.isabs(v) or (len(v) > 2 and v[1] == ":")):
+            return v
+        try:
+            ap = os.path.abspath(v)
+            od = os.path.abspath(out_dir)
+            wd = os.path.abspath(work_dir)
+            if ap == od:
+                return "."
+            if ap.startswith(od + os.sep):
+                return os.path.relpath(ap, od).replace("\\", "/")
+            if ap.startswith(wd + os.sep):
+                rel = os.path.relpath(ap, wd).replace("\\", "/")
+                cand = os.path.join(out_dir, rel)
+                if os.path.exists(cand):
+                    return rel
+                base = os.path.basename(ap)
+                for sub in ("clean", "evidence", "code", "figures", "query_results"):
+                    for cand2 in (os.path.join(out_dir, sub, base),):
+                        if os.path.exists(cand2):
+                            return f"{sub}/{base}"
+        except Exception:
+            return v
+        return v
+    if isinstance(v, list):
+        return [_rel_val(x, out_dir, work_dir) for x in v]
+    if isinstance(v, dict):
+        return {k: _rel_val(x, out_dir, work_dir) for k, x in v.items()}
+    return v
 
 
 def apply_contract(out_dir, work_dir, result, case, write=True):
@@ -344,6 +495,7 @@ def apply_contract(out_dir, work_dir, result, case, write=True):
         val, src = resolve(name, result, arts)
         if val is None and name in result and result.get(name) is not None:
             val, src = result.get(name), "result." + name
+        val = _rel_val(val, out_dir, work_dir)
         result[name] = val
         filled = val is not None
         old = mapping.get(name) or {}
@@ -393,6 +545,6 @@ def finalize(out_dir, work_dir, case):
     _save(os.path.join(out_dir, "manifest.json"), {
         "case_id": result.get("case_id"), "status": result.get("status"),
         "artifacts": arts["artifacts"], "contract_fields": contract_fields(case),
-        "generated_by": "multi-step-data-analysis v3.0",
+        "generated_by": "multi-step-data-analysis v5.0",
     })
     return result
